@@ -7,11 +7,11 @@ the external Docker network `memora-network`, with no host ports.
 | Service | Folder | Image (GHCR, private) | Caller | Contract |
 |---|---|---|---|---|
 | Personalization processing worker | `services/personalization_worker` | `memora-personalization-worker` | Operations (PERSO-013) | `memora-backend/docs/api/personalization/processing-worker.md` |
-| LightRAG (later) | `services/lightrag` | `memora-lightrag` | Experience | to be planned |
+| LightRAG consultation (F-11) | `services/lightrag` | `memora-lightrag` | Experience | `memora-backend/docs/plans/active/experience-lightrag-consultation.md` (plan, contract to follow) |
 
 Rules:
 
 - The contract lives in `memora-backend`. Change it there first.
-- Services are stateless and never write MEMORA databases. Storage is Garage (S3 API) with one access key per service.
+- Services never write MEMORA databases. Storage is Garage (S3 API) with one access key per service. Exception: LightRAG keeps its own derived index (Qdrant, Neo4j, `/data` volume), rebuildable from the approved documents in Garage.
 - `shared/` holds technical helpers only (logging, S3 client, secret check), no business logic.
 - Never commit `.env` files or secrets.
