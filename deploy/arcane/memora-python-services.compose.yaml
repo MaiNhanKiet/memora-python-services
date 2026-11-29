@@ -1,0 +1,141 @@
+name: memora-python-services
+
+# Arcane: Create Project name `memora-python-services`, paste this file, add `.env` from
+# deploy/arcane/memora-python-services.env.example (never commit real values).
+# Two services from this repository's CI images (private GHCR: Arcane needs read:packages):
+#   - lightrag: LightRAG consultation (F-11), called by the Experience service.
+#   - personalization-worker: fingerprint and soundwave processing (PERSO-013), called by Operations.
+#
+# Requires memora-infra up: network memora-network, garage, memora-qdrant, memora-neo4j.
+# Backend containers reach them by Docker DNS:
+#   EXPERIENCE_LIGHTRAG_URL=http://memora-lightrag:8020
+#   OPERATIONS_PROCESSING_WORKER_URL=http://memora-personalization-worker:8010
+# Host ports bind only the Tailscale IP (not 0.0.0.0 / LAN), like memora-infra, for a dev backend
+# on a laptop. Both APIs still require their shared secret. No Cloudflare route.
+#
+# LightRAG data: volume memora-python-services_lightrag-data (JSON KV + doc status). The index is
+# derived from the ACTIVE documents in Garage and can be rebuilt; still never run `down -v` without
+# a reason. A second LightRAG (laptop) must use another LIGHTRAG_WORKSPACE, never this one.
+
+services:
+  lightrag:
+    image: ghcr.io/mainhankiet/memora-lightrag:${LIGHTRAG_TAG:?set LIGHTRAG_TAG}
+    container_name: memora-lightrag
+    restart: unless-stopped
+    environment:
+      LIGHTRAG_SHARED_SECRET: ${LIGHTRAG_SHARED_SECRET:?set LIGHTRAG_SHARED_SECRET}
+      S3_ENDPOINT: http://garage:3900
+      S3_REGION: garage
+      S3_BUCKET: ${LIGHTRAG_S3_BUCKET:-memora-knowledge}
+      S3_ACCESS_KEY_ID: ${LIGHTRAG_S3_ACCESS_KEY_ID:?set LIGHTRAG_S3_ACCESS_KEY_ID}
+      S3_SECRET_ACCESS_KEY: ${LIGHTRAG_S3_SECRET_ACCESS_KEY:?set LIGHTRAG_S3_SECRET_ACCESS_KEY}
+      # LLM: anthropic (Claude) or openai (OpenAI-compatible, e.g. OpenRouter).
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:?set LLM_API_KEY}
+      LLM_MODEL: ${LLM_MODEL:?set LLM_MODEL}
+      LLM_THINKING: ${LLM_THINKING:-off}
+      LLM_EFFORT: ${LLM_EFFORT:-}
+      # /v1/analyze: server-side timeout and Claude effort (empty = low with anthropic).
+      ANALYZE_TIMEOUT_SECONDS: ${ANALYZE_TIMEOUT_SECONDS:-5}
+      ANALYZE_EFFORT: ${ANALYZE_EFFORT:-}
+      # Embedding: OpenRouter (required with LLM_PROVIDER=anthropic).
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://openrouter.ai/api/v1}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:?set EMBEDDING_API_KEY}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-baai/bge-m3}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
+      LIGHTRAG_WORKSPACE: memora_consultation
+      LIGHTRAG_WORKING_DIR: /data
+      LIGHTRAG_VECTOR_STORAGE: QdrantVectorDBStorage
+      LIGHTRAG_GRAPH_STORAGE: Neo4JStorage
+      QDRANT_URL: http://memora-qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?set QDRANT_API_KEY}
+      NEO4J_URI: bolt://memora-neo4j:7687
+      NEO4J_USERNAME: neo4j
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?set NEO4J_PASSWORD}
+      QUERY_TIMEOUT_SECONDS: ${QUERY_TIMEOUT_SECONDS:-18}
+      LIGHTRAG_DOCS_ENABLED: 'false'
+    volumes:
+      - lightrag-data:/data
+    ports:
+      - '${TAILSCALE_IPV4:-100.78.222.34}:8020:8020'
+    networks:
+      memora-network:
+        aliases:
+          - lightrag
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8020/health', timeout=4).status == 200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.00'
+          memory: 1G
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '5'
+    labels:
+      com.memora.stack: python-services
+      com.memora.managed: 'true'
+
+  personalization-worker:
+    image: ghcr.io/mainhankiet/memora-personalization-worker:${PERSONALIZATION_WORKER_TAG:?set PERSONALIZATION_WORKER_TAG}
+    container_name: memora-personalization-worker
+    restart: unless-stopped
+    environment:
+      WORKER_SHARED_SECRET: ${WORKER_SHARED_SECRET:?set WORKER_SHARED_SECRET}
+      S3_ENDPOINT: http://garage:3900
+      S3_REGION: garage
+      S3_BUCKET: ${WORKER_S3_BUCKET:-memora-personalization}
+      S3_ACCESS_KEY_ID: ${WORKER_S3_ACCESS_KEY_ID:?set WORKER_S3_ACCESS_KEY_ID}
+      S3_SECRET_ACCESS_KEY: ${WORKER_S3_SECRET_ACCESS_KEY:?set WORKER_S3_SECRET_ACCESS_KEY}
+      WORKER_DOCS_ENABLED: 'false'
+    ports:
+      - '${TAILSCALE_IPV4:-100.78.222.34}:8010:8010'
+    networks:
+      memora-network:
+        aliases:
+          - personalization-worker
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=4).status == 200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.00'
+          memory: 1G
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '5'
+    labels:
+      com.memora.stack: python-services
+      com.memora.managed: 'true'
+
+volumes:
+  lightrag-data:
+
+networks:
+  memora-network:
+    external: true
