@@ -1,0 +1,195 @@
+# LightRAG consultation service (F-11)
+
+FastAPI service that answers jewelry consultation questions from **approved (ACTIVE) knowledge
+documents** with [LightRAG](https://github.com/HKUDS/LightRAG) `lightrag-hku==1.5.8`. Only the
+Experience service calls it; it never writes MEMORA databases.
+
+- MF01-S01 / BR20: advise only from ACTIVE knowledge; never set prices, stock, configurations,
+  consent, orders or approvals. Catalog facts come from the backend (`productCandidates`).
+- NFR-P-01: answers within 20 s (`QUERY_TIMEOUT_SECONDS`, default 18 s, else `504`).
+- NFR-S-01: the index holds only Manager-approved documents. No fingerprint, audio, Memory, PIN
+  or chat history is indexed. Questions, answers and document text are never logged.
+
+## How the index stays ACTIVE-only
+
+Experience owns `platform.lightrag_knowledge_documents`. When a Manager activates a document,
+Experience (BullMQ job) calls `POST /v1/documents/index` with `docId = lightrag_doc_id`. On
+deactivation or when a newer version supersedes it, Experience calls
+`DELETE /v1/documents/{docId}`. So the index is exactly the set of ACTIVE documents.
+
+## Endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | Liveness, `index` (storages initialized), `storage`, storage names. No secret. |
+| POST | `/v1/documents/index` | Read `sourceKey` from Garage (PDF, Markdown, text), extract text, insert into LightRAG with a fixed `docId`. Idempotent (`reused: true`); a `FAILED` document is cleared and retried. |
+| GET | `/v1/documents/{docId}` | Index status: `PENDING`, `PROCESSING`, `INDEXED`, `FAILED`. |
+| DELETE | `/v1/documents/{docId}` | Remove a document, its chunks and graph elements. `deleted: false` if absent. |
+| POST | `/v1/query` | Answer `{question, history[<=10], productCandidates[<=10], needProfile?, language, mode}` with references. |
+| POST | `/v1/analyze` | Intent and need analysis of one message (D-AI-09); structured JSON only, no answer. |
+
+`/v1/*` needs header `X-Memora-Lightrag-Secret` (constant-time compare; auth is checked before
+body validation). Responses use the API Gateway envelope:
+success `{statusCode, message, data}`, error `{statusCode, code, message, path, timestamp}`.
+
+| Code | HTTP | When |
+|---|---|---|
+| `INVALID_REQUEST` | 400 | Body or path invalid |
+| `UNAUTHORIZED` | 401 | Missing or wrong secret |
+| `OBJECT_NOT_FOUND` / `DOCUMENT_NOT_FOUND` | 404 | Source file missing / not in index |
+| `DOCUMENT_TOO_LARGE` | 413 | Over `MAX_DOCUMENT_BYTES` (20 MB) |
+| `DOCUMENT_UNREADABLE` / `DOCUMENT_EMPTY` | 422 | Cannot read / fewer than 50 characters of text |
+| `INDEXING_FAILED` | 502 | LightRAG or the LLM failed while indexing |
+| `INDEX_UNAVAILABLE` / `STORAGE_UNAVAILABLE` / `LLM_UNAVAILABLE` | 503 | Dependency down |
+| `QUERY_TIMEOUT` | 504 | Answer slower than `QUERY_TIMEOUT_SECONDS` |
+| `ANALYZE_INVALID_OUTPUT` | 502 | `/v1/analyze`: model output failed validation (one parse attempt) |
+| `ANALYZE_TIMEOUT` | 504 | `/v1/analyze` slower than `ANALYZE_TIMEOUT_SECONDS` (default 5 s; measured 1.4-3.7 s on claude-haiku-5-5) |
+
+Body validation errors are `400 INVALID_REQUEST` on every route (not FastAPI's default 422).
+
+## `POST /v1/analyze` (intent and need analysis)
+
+Experience calls it before `/v1/query` (plan AI-INT, D-AI-09). The model only reads the message and
+returns structured JSON; Experience code decides the route. It calls the LLM directly (Claude
+structured output, or `response_format` json_schema with `LLM_PROVIDER=openai`), not LightRAG.
+Message text, history and answers are never logged (only intent names, flags and latency).
+
+Request:
+
+```json
+{
+  "message": "mình muốn mua nhẫn cầu hôn tầm 10 củ",
+  "history": [{ "role": "user", "content": "..." }],
+  "profile": { "occasion": "proposal" },
+  "catalog": { "materials": ["silver_925"], "gemstones": ["cz", "ruby"], "styles": ["minimal"] },
+  "language": "vi"
+}
+```
+
+- `message` 1..2000 chars; `history` at most 5 `{role, content}` turns; `language` `vi|en` (optional).
+- `profile` (optional): the 14 slot keys only, all optional, unknown keys rejected (see below).
+- `catalog` (optional): `materials`, `gemstones`, `styles`, each at most 50 items of 1..80 chars.
+  When given, `material` / `gemstone` / `style` values must come from these lists (`gemstone` may
+  also be `none`); other values the customer asks for go to `unmatched`, and the service also moves
+  any out-of-list value the model returns into `unmatched`. Without `catalog` (phase 1) the three
+  slots are free lowercase strings.
+
+Response `data` (`statusCode 200`, envelope as above):
+
+```json
+{
+  "intents": [{ "name": "recommend_ring", "confidence": 0.93 }],
+  "slots": { "occasion": "proposal", "budget_vnd": { "min": null, "max": 10000000 }, "...": null },
+  "missing_slots": [],
+  "clarifying_question": null,
+  "flags": { "sensitive_data": false, "action_request": false, "prompt_injection": false, "complaint": false },
+  "unmatched": [],
+  "language": "vi",
+  "latencyMs": 640,
+  "model": "claude-haiku-5-5"
+}
+```
+
+- `intents`: 1 or 2 of `recommend_ring`, `knowledge_question`, `price_question`,
+  `after_sales_issue`, `order_status`, `claim_status`, `availability_check`, `human_handoff`,
+  `greeting`, `out_of_scope`; primary first; `confidence` 0..1.
+- `slots`: always all 14 keys: `occasion`, `recipient`, `budget_vnd {min,max}`, `material`,
+  `gemstone`, `style`, `quantity` (1|2), `personalization`, `ring_size`, `deadline`, `topic` (20
+  topics), `product_ref`, `order_ref`, `issue_type`; `null` when not applicable.
+- `missing_slots` / `clarifying_question` (at most 2 questions, user's language) follow the minimum
+  slots: `recommend_ring` needs `occasion` or `budget_vnd`, price needs `product_ref`,
+  `after_sales_issue` needs `issue_type`.
+- `flags`: `sensitive_data`, `action_request`, `prompt_injection`, `complaint`.
+
+Errors: `401 UNAUTHORIZED`, `400 INVALID_REQUEST`, `503 LLM_UNAVAILABLE` (provider error or no
+analyzer configured), `504 ANALYZE_TIMEOUT` (server cut-off `ANALYZE_TIMEOUT_SECONDS`, default 5;
+the Experience client should wait about 3.5 s), `502 ANALYZE_INVALID_OUTPUT` (model output failed
+Pydantic validation, e.g. confidence outside 0..1, more than 2 intents; not retried).
+
+Settings: `ANALYZE_TIMEOUT_SECONDS` (default 5), `ANALYZE_EFFORT` (default `low` with
+`LLM_PROVIDER=anthropic`; same allowed values and `xhigh`/`max` rule as `LLM_EFFORT`; not supported
+with `openai`). It reuses `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_THINKING`
+(`off` sends `thinking: {type: disabled}`). Structured outputs accept only a subset of JSON Schema,
+so ranges and item counts are enforced by Pydantic after parsing, not in the schema.
+
+### `needProfile` on `/v1/query`
+
+Optional object with the same 14 slot keys (all optional, unknown keys rejected, no personal data).
+Non-null values are added to the user prompt as a short block "Thông tin khách đã cung cấp"
+(`language: en`: "What the customer told us") so the answer can use what the customer already said.
+It changes nothing else: retrieval, mode and guardrails are the same.
+
+## Storage and models
+
+| Part | Production | Local dev / tests |
+|---|---|---|
+| Vectors | Qdrant (`QdrantVectorDBStorage`, DB decision D16) | `NanoVectorDBStorage` (files) |
+| Graph | Neo4j 5.26 community (`Neo4JStorage`) | `NetworkXStorage` (files) |
+| KV, doc status | JSON files in `LIGHTRAG_WORKING_DIR` (`/data` volume) | same |
+| LLM | Claude `claude-haiku-5-5` (`LLM_PROVIDER=anthropic`, native SDK, `LLM_THINKING=off`, optional `LLM_EFFORT`) | same |
+| Embedding | OpenRouter `baai/bge-m3`, dim 1024 (`EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`) | same |
+
+The `:free` embedding model is rate limited by OpenRouter (20 requests/min; 50/day for accounts
+that bought less than 10 USD of credits, 1000/day otherwise). Every query and every indexing batch
+uses embedding requests. A free model can also be withdrawn, which forces a full re-index with
+another model.
+
+`LLM_PROVIDER=openai` switches the LLM to any OpenAI-compatible API (OpenRouter, OpenAI); then the
+embedding falls back to the LLM base URL and key when `EMBEDDING_*` are not set. With `anthropic`
+the embedding provider must be set explicitly (Anthropic has no embeddings API). Claude goes through
+the native SDK because the OpenAI-compatible endpoint rejects the `json_object` response format
+LightRAG uses for keyword extraction.
+
+`LLM_EFFORT` (Claude only) sets `output_config.effort`: `low`, `medium`, `high`, `xhigh`, `max`;
+empty keeps the model default (`medium` on Haiku 5.5). `xhigh` and `max` need `LLM_THINKING=default`
+because Claude accepts disabled thinking only at effort `high` or below. One value applies to both
+indexing and answering.
+
+`EMBEDDING_DIM` must match the embedding model. Changing the embedding model or dimension needs a
+full re-index (delete every document, then index again).
+
+## Run locally
+
+```bash
+cd services/lightrag
+python -m venv .venv
+.venv/Scripts/pip install -r requirements-dev.txt     # Linux/macOS: .venv/bin/pip
+# .env with the variables of deploy/secrets/lightrag.env.example; for files-only storage set
+# LIGHTRAG_VECTOR_STORAGE=NanoVectorDBStorage, LIGHTRAG_GRAPH_STORAGE=NetworkXStorage,
+# LIGHTRAG_WORKING_DIR=./.data
+.venv/Scripts/python -m uvicorn app.main:app --host 127.0.0.1 --port 8020 --env-file .env
+```
+
+Swagger at `http://127.0.0.1:8020/docs` when `LIGHTRAG_DOCS_ENABLED=true`.
+
+```bash
+.venv/Scripts/ruff check .
+.venv/Scripts/python -m pytest -q
+```
+
+`tests/test_engine_lightrag.py` runs the real LightRAG library with file storages and a fake
+LLM/embedding (no network) to check the wrapper against the actual API.
+
+## Deploy (Mini PC)
+
+`deploy/compose.yaml`, profile `lightrag`: `memora-qdrant`, `memora-neo4j`, `memora-lightrag`
+on `memora-network`, no host ports. Secrets: `deploy/secrets/{lightrag,qdrant,neo4j}.env`
+(see the `.example` files). Image `ghcr.io/<owner>/memora-lightrag:<sha|version>` is published by
+`.github/workflows/lightrag.yml` on push to `main`.
+
+```bash
+LIGHTRAG_TAG=<sha> docker compose -f deploy/compose.yaml --profile lightrag up -d
+```
+
+## Package layout
+
+```text
+app/
+  main.py            create_app(engine?, analyzer?): lifespan starts LightRagEngine + analyzer, docs toggle, routers
+  analysis/          /v1/analyze: Analyzer protocol, Claude / OpenAI-compatible analyzers, prompts, schema
+  api/               routes, shared-secret auth + X-Request-Id, envelopes, exception handlers
+  core/              config (env validation), errors, JSON logging, version
+  rag/               engine (LightRAG wrapper), extract (PDF/MD/TXT to text), prompts (guardrails)
+  schemas/           request/response models
+  storage/s3.py      read-only Garage access
+```

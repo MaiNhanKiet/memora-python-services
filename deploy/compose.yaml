@@ -20,6 +20,89 @@ services:
       retries: 3
       start_period: 15s
 
+  # ---- LightRAG consultation (F-11). Opt-in: `docker compose --profile lightrag up -d`.
+  # Qdrant = vectors (DB decision D16), Neo4j = knowledge graph, JSON KV/doc status on lightrag-data.
+  # No host ports: only the Experience service reaches lightrag over memora-network.
+  qdrant:
+    profiles: ['lightrag']
+    image: qdrant/qdrant:v1.20.0
+    container_name: memora-qdrant
+    env_file:
+      - ./secrets/qdrant.env
+    volumes:
+      - qdrant-data:/qdrant/storage
+    networks:
+      - memora-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+
+  neo4j:
+    profiles: ['lightrag']
+    image: neo4j:5.26.34-community
+    container_name: memora-neo4j
+    env_file:
+      - ./secrets/neo4j.env
+    environment:
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+    volumes:
+      - neo4j-data:/data
+    networks:
+      - memora-network
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q --spider http://127.0.0.1:7474 || exit 1']
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+  lightrag:
+    profiles: ['lightrag']
+    image: ghcr.io/mainhankiet/memora-lightrag:${LIGHTRAG_TAG}
+    container_name: memora-lightrag
+    env_file:
+      - ./secrets/lightrag.env
+    environment:
+      LIGHTRAG_WORKING_DIR: /data
+    volumes:
+      - lightrag-data:/data
+    depends_on:
+      qdrant:
+        condition: service_started
+      neo4j:
+        condition: service_healthy
+    networks:
+      - memora-network
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8020/health', timeout=4).status == 200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+volumes:
+  qdrant-data:
+  neo4j-data:
+  lightrag-data:
+
 networks:
   memora-network:
     external: true
