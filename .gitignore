@@ -15,3 +15,6 @@ build/
 
 # deploy secrets (keep only .gitkeep and *.env.example)
 deploy/secrets/*.env
+
+# LightRAG local working dir
+.data/
