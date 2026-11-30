@@ -206,3 +206,22 @@ def test_vietnamese_rules_fix_the_pronoun():
     from app.rag.prompts import _RULES_VI
 
     assert 'xưng "mình"' in _RULES_VI and "{" not in _RULES_VI
+
+
+def test_rules_limit_questions_inside_the_answer():
+    from app.rag.prompts import _RULES_EN, _RULES_VI
+
+    assert "tối đa một câu ngắn" in _RULES_VI and "{" not in _RULES_VI
+    assert "at most one short question" in _RULES_EN and "{" not in _RULES_EN
+
+
+def test_product_block_says_cards_follow_when_catalog_is_sent():
+    from app.schemas import Catalog
+
+    with_catalog = build_user_prompt(
+        QueryRequest(question="Q", catalog=Catalog(materials=["gold"], gemstones=["ruby"]))
+    )
+    assert with_catalog.startswith("Hệ thống sẽ tự tìm và hiển thị các mẫu nhẫn")
+    assert "không nói là không có danh sách sản phẩm" in with_catalog
+    plain = build_user_prompt(QueryRequest(question="Q"))
+    assert plain.startswith("Không có danh sách sản phẩm") and "Hệ thống sẽ tự tìm" not in plain
