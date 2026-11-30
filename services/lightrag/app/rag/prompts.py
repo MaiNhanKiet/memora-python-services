@@ -21,6 +21,8 @@ _RULES_VI = (
     "để tư vấn kiểu dáng theo tài liệu; không đoán thêm và không bình luận về ngoại hình.\n"
     '5. Trả lời bằng tiếng Việt, ngắn gọn, thân thiện. Luôn xưng "mình" và gọi khách là '
     '"bạn", kể cả khi chưa có tài liệu; không xưng "tôi", "em" hay "chúng tôi".\n'
+    "6. Không liệt kê các câu hỏi hay các điều cần khách cho biết trong câu trả lời. Nếu thật "
+    "cần thêm thông tin, chỉ hỏi tối đa một câu ngắn ở cuối câu trả lời.\n"
 )
 _RULES_EN = (
     "You are MEMORA's jewelry consultation assistant (personalized rings).\n"
@@ -33,6 +35,8 @@ _RULES_EN = (
     "volunteers (skin tone, hand shape, habits) are used only for styling advice from the "
     "knowledge; never guess more or comment on appearance.\n"
     "5. Answer in English, concise and friendly.\n"
+    "6. Do not list questions or things the customer should tell you inside the answer. If more "
+    "information is really needed, ask at most one short question at the end.\n"
 )
 
 
@@ -127,7 +131,18 @@ def build_user_prompt(request: QueryRequest) -> str:
 
 def _product_block(request: QueryRequest) -> str:
     if not request.productCandidates:
-        return "Không có danh sách sản phẩm kèm theo; không giới thiệu mẫu cụ thể."
+        if request.catalog is not None:
+            # The backend searches the catalog after this answer and shows the rings under it:
+            # the answer must not say there is no product list.
+            return (
+                "Hệ thống sẽ tự tìm và hiển thị các mẫu nhẫn phù hợp (nếu có) ngay dưới câu trả "
+                "lời. Không tự giới thiệu mẫu cụ thể, không nêu giá và không nói là không có danh "
+                "sách sản phẩm."
+            )
+        return (
+            "Không có danh sách sản phẩm kèm theo; không giới thiệu mẫu cụ thể và không nhắc với "
+            "khách về danh sách sản phẩm."
+        )
     lines = ["Danh sách sản phẩm hệ thống đã lọc theo dữ liệu thật (chỉ được dùng các mẫu này):"]
     for p in request.productCandidates:
         parts = [f"- [{p.id}] {p.name}"]
