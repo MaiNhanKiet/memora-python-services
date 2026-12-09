@@ -7,6 +7,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from ...processing import fingerprint_design as design
+from ...processing import placement
 from ...schemas import (
     Envelope,
     FingerprintPresetsResponse,
@@ -14,6 +15,8 @@ from ...schemas import (
     FingerprintResponse,
     RenderCropRequest,
     RenderCropResponse,
+    RenderPlacementRequest,
+    RenderPlacementResponse,
     SelectVersionRequest,
     SelectVersionResponse,
 )
@@ -107,4 +110,32 @@ async def fingerprint_render_crop(request: Request, body: RenderCropRequest) -> 
 async def fingerprint_select_version(request: Request, body: SelectVersionRequest) -> JSONResponse:
     return await run_and_respond(
         request, body, design.select_version, "Fingerprint version selected"
+    )
+
+
+@router.post(
+    "/v1/fingerprint/render-placement",
+    summary="Hình vân tay đúng như sẽ khắc (cắt theo vùng khắc)",
+    description="Đặt phiên bản `versionId` lên mặt khắc theo `placement` (mm, tự do cỡ và góc "
+    "xoay), bỏ phần nằm ngoài `engraveArea.boundary` hoặc đè `forbiddenZones` (ổ đá), rồi vector "
+    "hoá lại: `placements/{placementId}/engraved.svg` (file khắc) + `engraved_alpha.png` (mẫu cho "
+    "AR). Trả `visibleInkRatio` (tỉ lệ vân còn lại). Cỡ dưới `max(minEngraveSizeMm, scaleMinMm)` "
+    "→ `PLACEMENT_TOO_SMALL`; còn dưới 10% vân → `PLACEMENT_MOSTLY_OUTSIDE`.",
+    responses={
+        200: {
+            "model": Envelope[RenderPlacementResponse],
+            "description": "Đã tạo hình khắc (READY).",
+        },
+        **error_responses(
+            "/v1/fingerprint/render-placement",
+            f"Object not found: {_BASE_KEY}manifest.json",
+            ("PLACEMENT_MOSTLY_OUTSIDE", "Only 4% of the ridges fall inside the engraving area."),
+        ),
+    },
+)
+async def fingerprint_render_placement(
+    request: Request, body: RenderPlacementRequest
+) -> JSONResponse:
+    return await run_and_respond(
+        request, body, placement.render_placement, "Fingerprint placement rendered"
     )

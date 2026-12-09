@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from ..processing.wavecode_styles import DEFAULT_STYLE, StyleCode
+from ..processing.wavecode_styles import DEFAULT_STYLE, GEOMETRY_VERSION, StyleCode
 from .common import OutputFile, PngOutputFile, PrefixedRequest, check_key
 
 AUDIO_CONTENT_TYPES = frozenset({"audio/wav", "audio/mpeg", "audio/mp4", "audio/aac"})
@@ -98,6 +98,7 @@ class Wavecode(BaseModel):
     bars: list[int]
     nudgeCandidates: list[list[int]]
     styles: dict[str, StyleFiles] = Field(default_factory=dict)
+    geometryVersion: int = GEOMETRY_VERSION
 
 
 class SoundwaveOutputs(BaseModel):

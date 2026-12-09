@@ -42,7 +42,7 @@ from ..schemas import (
 )
 from ..storage import s3 as storage
 from . import wavecode
-from .wavecode_styles import DEFAULT_STYLE, STYLES
+from .wavecode_styles import DEFAULT_STYLE, GEOMETRY_VERSION, STYLES
 
 logger = logging.getLogger("personalization.soundwave")
 
@@ -313,7 +313,9 @@ def render(req: RenderWavecodeRequest) -> RenderResponse:
     previous_style = prev_wc.get("style")
     style = req.style or (previous_style if previous_style in STYLES else DEFAULT_STYLE)
     levels = list(req.levels)
-    same_levels = prev_wc.get("levels") == levels
+    # Files drawn with another geometry version (older stroke widths) are stale like new levels.
+    same_geometry = prev_wc.get("geometryVersion", 1) == GEOMETRY_VERSION
+    same_levels = prev_wc.get("levels") == levels and same_geometry
     context = req.context.model_dump(exclude_none=True) if req.context else previous.get("context")
 
     if same_levels and style in prev_styles and _entry_exists(prev_styles[style]):
@@ -340,7 +342,7 @@ def render(req: RenderWavecodeRequest) -> RenderResponse:
             reused=True,
         )
 
-    # Same levels: add this style next to the others. New levels: other styles are stale.
+    # Same levels: add this style next to the others. New levels or geometry: others are stale.
     styles = dict(prev_styles) if same_levels else {}
     entry = _upload_wavecode(req.outputPrefix, wavecode.build_bars(levels)[1], style)
     styles[style] = entry

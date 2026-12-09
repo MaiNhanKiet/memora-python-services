@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .api.exception_handlers import register_exception_handlers
-from .api.routes import fingerprint, health, soundwave
+from .api.routes import ar, fingerprint, health, soundwave
 from .core.config import ConfigError, get_settings
 from .core.logging import configure_logging
 from .core.version import PROCESSOR_VERSION
@@ -27,6 +27,7 @@ TAGS = [
     {"name": "Health", "description": "Kiểm tra sống và công cụ (không cần secret)."},
     {"name": "Fingerprint", "description": "Ảnh vân tay sang SVG + PNG để khắc laser."},
     {"name": "Soundwave", "description": "Audio sang WAVECODE (SVG + PNG)."},
+    {"name": "AR", "description": "Kiểm tra hình khắc có quét AR được không, dựng mẫu quét AR."},
 ]
 
 
@@ -77,6 +78,7 @@ def create_app() -> FastAPI:
     application.include_router(health.router)
     application.include_router(fingerprint.router)
     application.include_router(soundwave.router)
+    application.include_router(ar.router)
     return application
 
 
