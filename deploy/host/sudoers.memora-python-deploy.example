@@ -1,0 +1,8 @@
+# Install as root:
+#   visudo -c -f deploy/host/sudoers.memora-python-deploy.example
+#   install -m 0440 deploy/host/sudoers.memora-python-deploy.example /etc/sudoers.d/memora-python-deploy
+# Replace runner-memora-python with the OS user of this repository's Runner.Listener.
+# Do not add that user to group docker: it may only run the root-owned helper below.
+
+Defaults:runner-memora-python env_reset
+runner-memora-python ALL=(root) NOPASSWD: /opt/memora/bin/memora-python-deploy

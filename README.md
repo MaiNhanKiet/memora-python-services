@@ -15,3 +15,6 @@ Rules:
 - Services never write MEMORA databases. Storage is Garage (S3 API) with one access key per service. Exception: LightRAG keeps its own derived index (Qdrant, Neo4j, `/data` volume), rebuildable from the approved documents in Garage.
 - `shared/` holds technical helpers only (logging, S3 client, secret check), no business logic.
 - Never commit `.env` files or secrets.
+
+Deploy: a push to `main` that changes a service builds its image and deploys it to the Mini PC
+through this repository's self-hosted runner. Setup, manual deploy and rollback: `deploy/host/README.md`.
