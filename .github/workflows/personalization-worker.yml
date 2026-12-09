@@ -10,9 +10,16 @@ on:
     paths:
       - "services/personalization_worker/**"
       - "shared/**"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag already in GHCR to deploy (40-char git sha of main, or the VERSION)"
+        required: true
+        type: string
 
 jobs:
   quality:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -58,3 +65,31 @@ jobs:
           tags: |
             ${{ steps.meta.outputs.image }}:${{ github.sha }}
             ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
+
+  # Mini PC deploy through this repository's self-hosted runner (deploy/host/README.md).
+  # Push to main: deploys the image just published. Run workflow (main): deploys `tag` as is.
+  deploy:
+    name: Deploy Mini PC
+    needs: [quality, publish]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && (
+        (github.event_name == 'push' && needs.publish.result == 'success') ||
+        github.event_name == 'workflow_dispatch') }}
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 20
+    concurrency:
+      group: deploy-mini-pc-python-services
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Refuse GitHub-hosted execution
+        run: |
+          if [[ "${RUNNER_NAME:-}" == "GitHub Actions"* ]] || [[ "${RUNNER_ENVIRONMENT:-}" == "github-hosted" ]]; then
+            echo "Mini PC deploy must use the self-hosted runner" >&2
+            exit 1
+          fi
+      - name: Deploy
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.sha }}
+        run: sudo -n /opt/memora/bin/memora-python-deploy deploy --service personalization-worker --tag "${TAG}"

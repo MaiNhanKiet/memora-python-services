@@ -2,6 +2,8 @@ name: memora-python-services
 
 # Arcane: Create Project name `memora-python-services`, paste this file, add `.env` from
 # deploy/arcane/memora-python-services.env.example (never commit real values).
+# GitHub Actions deploy: the same file is installed as /opt/memora/python-services/compose.yaml by
+# deploy/host/install-python-deploy-helper.sh (see deploy/host/README.md); then stop deploying from Arcane.
 # Two services from this repository's CI images (private GHCR: Arcane needs read:packages):
 #   - lightrag: LightRAG consultation (F-11), called by the Experience service.
 #   - personalization-worker: fingerprint and soundwave processing (PERSO-013), called by Operations.
