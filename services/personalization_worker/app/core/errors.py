@@ -79,3 +79,24 @@ def storage_unavailable() -> WorkerError:
 
 def tool_unavailable(tool: str) -> WorkerError:
     return WorkerError(503, "TOOL_UNAVAILABLE", f"Required tool is unavailable: {tool}")
+
+
+def placement_too_small(size_mm: float, floor_mm: float) -> WorkerError:
+    return WorkerError(
+        422,
+        "PLACEMENT_TOO_SMALL",
+        f"Artwork size {size_mm:g} mm is below {floor_mm:g} mm: "
+        "ridges would be too thin to engrave.",
+    )
+
+
+def placement_mostly_outside(ratio: float) -> WorkerError:
+    return WorkerError(
+        422,
+        "PLACEMENT_MOSTLY_OUTSIDE",
+        f"Only {ratio:.0%} of the ridges fall inside the engraving area; at least 10% is required.",
+    )
+
+
+def artwork_empty() -> WorkerError:
+    return WorkerError(422, "ARTWORK_EMPTY", "The artwork has no ink to engrave or to scan.")

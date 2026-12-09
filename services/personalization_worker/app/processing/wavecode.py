@@ -7,7 +7,7 @@ import io
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .wavecode_styles import DEFAULT_STYLE, SAMPLE_LEVELS, STYLES, WavecodeStyle
+from .wavecode_styles import DEFAULT_STYLE, GEOMETRY_VERSION, SAMPLE_LEVELS, STYLES, WavecodeStyle
 
 SCHEME = "MEMORA_WAVECODE_v1"
 DATA_BARS = 18
@@ -100,13 +100,22 @@ def _bar_rects(bars: list[int], width: float) -> list[tuple[float, float, float,
     return out
 
 
+def line_amplitude(style: WavecodeStyle | None = None) -> float:
+    """Scale of the peak heights so the stroke (half its width beyond each vertex) stays inside
+    the 2.0 mm canvas. A uniform scale keeps every height ratio, so PEAK_HEIGHT decoding against
+    the level-7 reference peaks is unchanged."""
+    st = style or STYLES["OSCILLOSCOPE"]
+    return 1.0 - st.line_width_mm / CANVAS_HEIGHT_MM
+
+
 def line_points(bars: list[int], style: WavecodeStyle | None = None) -> list[tuple[float, float]]:
     """OSCILLOSCOPE polyline: 25 points, peaks alternate up (even bar) and down (odd bar)."""
-    margin = (style or STYLES["OSCILLOSCOPE"]).line_margin_mm
+    st = style or STYLES["OSCILLOSCOPE"]
+    margin, amp = st.line_margin_mm, line_amplitude(st)
     pts = [(_bar_centre_x(0) - margin, CENTER_Y_MM)]
     for i, level in enumerate(bars):
         sign = -1 if i % 2 == 0 else 1  # SVG y grows downwards: even bar goes up
-        pts.append((_bar_centre_x(i), CENTER_Y_MM + sign * LEVEL_HEIGHTS_MM[level] / 2))
+        pts.append((_bar_centre_x(i), CENTER_Y_MM + sign * amp * LEVEL_HEIGHTS_MM[level] / 2))
     pts.append((_bar_centre_x(len(bars) - 1) + margin, CENTER_Y_MM))
     return pts
 
@@ -149,7 +158,8 @@ def render_svg(bars: list[int], levels: list[int] | None = None, style: str = DE
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{CANVAS_WIDTH_MM}mm" '
         f'height="{CANVAS_HEIGHT_MM}mm" viewBox="0 0 {CANVAS_WIDTH_MM} {CANVAS_HEIGHT_MM}" '
-        f'data-style="{st.code}" data-levels="{",".join(str(v) for v in levels)}">'
+        f'data-style="{st.code}" data-geometry="{GEOMETRY_VERSION}" '
+        f'data-levels="{",".join(str(v) for v in levels)}">'
         f"<title>{SCHEME}</title>{body}</svg>\n"
     )
 

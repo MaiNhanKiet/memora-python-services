@@ -19,6 +19,9 @@ Contract (source of truth, change it there first):
 | POST | `/v1/soundwave/process` | Audio to 3 s segment, `wavecode-{style}.svg`, `wavecode-{style}_alpha.png` (requested style only), `audio_segment.wav`. |
 | POST | `/v1/soundwave/render-wavecode` | Render a WAVECODE style from 18 explicit levels; reuses existing files, adds styles. |
 | POST | `/v1/soundwave/select-wavecode-style` | Accept one style: keep its files, delete the other styles' files. |
+| POST | `/v1/fingerprint/render-placement` | Accepted version placed on the plate (free size/rotation), cut to the engraving area: `placements/{placementId}/engraved.svg` + `engraved_alpha.png`, `visibleInkRatio`. |
+| POST | `/v1/ar/check` | AR scannability of an artwork: the AR scanner's matcher on 8 simulated photos, verdict `TOT` / `DAT` / `YEU` / `KHONG_QUET_DUOC`, optional size sweep. |
+| POST | `/v1/ar/target` | AR target of one ring item: `personalization/ar/{orderId}/{ringItemId}/target.png` + `target.json`. |
 
 Every `/v1` call needs header `X-Memora-Worker-Secret` (constant-time compare, `401` otherwise).
 Responses use the same envelope as the API Gateway:
@@ -66,10 +69,20 @@ The SVG root carries `data-style="<CODE>"`; the PNG is always 2125x500 transpare
 | `style` | Name | Drawing | Decoder |
 |---|---|---|---|
 | `CLASSIC` (default) | Cổ điển | 23 rects 0.16 mm wide (rx 0.08) plus a 0.08 mm centre line | `BAR_HEIGHT` |
-| `HAIRLINE` | Nét mảnh | 23 rects 0.10 mm wide (rx 0.05), no centre line | `BAR_HEIGHT` |
-| `OSCILLOSCOPE` | Sóng liền | one `<polyline>` (25 points: start at bar 0 centre - 0.15 mm, bar peaks alternating up/down starting upwards, end at bar 22 centre + 0.15 mm, y = 1.0), `fill="none"`, stroke 0.09 mm, round joins and caps | `PEAK_HEIGHT` |
+| `HAIRLINE` | Nét mảnh | 23 rects 0.14 mm wide (rx 0.07), no centre line | `BAR_HEIGHT` |
+| `OSCILLOSCOPE` | Sóng liền | one `<polyline>` (25 points: start at bar 0 centre - 0.15 mm, bar peaks alternating up/down starting upwards, end at bar 22 centre + 0.15 mm, y = 1.0; peak heights scaled by `1 - 0.13 / 2.0` so the stroke stays inside the 2.0 mm canvas), `fill="none"`, stroke 0.13 mm, round joins and caps | `PEAK_HEIGHT` |
 
-OSCILLOSCOPE is a stroked line, not a filled shape: laser software engraves it as a 0.09 mm line.
+OSCILLOSCOPE is a stroked line, not a filled shape: laser software engraves it as a 0.13 mm line.
+
+**Geometry version 2** (`wavecode.geometryVersion`, SVG root `data-geometry="2"`). Version 1 drew
+HAIRLINE at 0.10 mm and OSCILLOSCOPE at 0.09 mm with level-7 peaks on the canvas edge; the AR scanner
+read them in 0.9/8 and 3.8/8 simulated photos on average (CLASSIC 8/8). Version 2 (0.14 / 0.13 mm,
+line kept inside the canvas) reads 7.5/8 and 7.1/8. The encoding (levels, check bars, reference bars,
+pitch, level heights) is unchanged; the OSCILLOSCOPE amplitude scale is uniform, so height ratios
+against the level-7 reference peaks are unchanged too. `render-wavecode` never reuses files drawn with
+another geometry version (a manifest without `geometryVersion` counts as version 1): it renders them
+again, like new levels. A nearly flat segment (most bars equal) stays hard to scan in HAIRLINE whatever
+the width; run `/v1/ar/check` after processing and suggest another segment or style when it is weak.
 The response `wavecode.style` and `manifest.json` (`wavecode.style`) record the style used.
 `render-wavecode` without `style` keeps the previous manifest's style (like `context`), else
 `CLASSIC`. An unknown value returns `400 INVALID_REQUEST`. `GET /v1/soundwave/presets` returns
@@ -83,14 +96,15 @@ Files under `outputPrefix` (`.../selected/{sourceId}/`), for each generated styl
 `wavecode-{s}.svg`, `wavecode-{s}_alpha.png`, plus `audio_segment.wav` and `manifest.json`.
 The old names `wavecode.svg` / `wavecode_alpha.png` are no longer written.
 
-`manifest.json` `wavecode`: `{ scheme, levels, checkBars, bars, style, styles }` where `style` is the
+`manifest.json` `wavecode`: `{ scheme, levels, checkBars, bars, style, styles, geometryVersion }` where `style` is the
 current style and `styles` maps each generated code to
 `{ vectorSvg: {key, sha256, sizeBytes, contentType}, alphaPng: {key, sha256, sizeBytes, contentType, widthPx, heightPx} }`.
 The manifest top-level `outputs.vectorSvg` / `outputs.alphaPng` point at the current style.
 
 - `process` writes only the requested style (default `CLASSIC`); response `wavecode.styles` has one entry.
 - `render-wavecode` resolves the style (request, previous manifest style, `CLASSIC`). If the manifest already
-  has `styles[style]`, its `wavecode.levels` equal the request levels and both objects still exist, the files
+  has `styles[style]`, its `wavecode.levels` equal the request levels, its `geometryVersion` is the current
+  one and both objects still exist, the files
   are **reused**: nothing is rendered or written for them, only `wavecode.style` is updated, response
   `reused: true`. Otherwise the style is rendered and added (other styles' files are never touched); the same
   style with different levels overwrites its own files and resets `styles` to that style alone.
@@ -145,24 +159,77 @@ response `outputs.vectorSvg` / `alphaPng` point at the current version (`v0` aft
   alphaPng, createdAt}}, currentVersionId, outputs (current version files), artwork (current hull), context,
   accepted?}`.
 
+## Engraved placement (`POST /v1/fingerprint/render-placement`)
+
+Request `{sourceId, outputPrefix, versionId, placementId (^[A-Za-z0-9_-]{1,64}$), placement: {centerMm [x, y],
+sizeMm (0..30], rotationDeg (-360..360)}, engraveArea: {boundary, forbiddenZones?}, minEngraveSizeMm?,
+scaleMinMm?, context?}`.
+
+- `engraveArea.boundary` is the ring template's `engrave_surface.boundary`, passed verbatim (snake_case):
+  `rounded_rect` `{center, size, corner_radius}`, `rounded_rect_minus_disk` `{rect, minus_disk}`, or any
+  type with `polygon_mm` (wins when present). `forbiddenZones` = template `forbidden_zones` (circles).
+  Template millimetres, x right, y up.
+- Artwork pixel (u, v) in 0..1 (origin top-left) sits at `dx = (u - .5) * sizeMm`, `dy = (.5 - v) * sizeMm`,
+  rotated counter-clockwise by `rotationDeg`, moved to `centerMm`. Pixels landing outside the boundary or
+  inside a forbidden zone are removed; the rest is vectorized again with potrace.
+- `sizeMm` below `max(minEngraveSizeMm ?? version.minEngraveSizeMm, scaleMinMm ?? 0)` is
+  `422 PLACEMENT_TOO_SMALL`; less than 10 % of the ink left is `422 PLACEMENT_MOSTLY_OUTSIDE`; unknown
+  version (or its PNG gone) is `422 VERSION_NOT_FOUND`; missing manifest `404 OBJECT_NOT_FOUND`.
+- Writes `placements/{placementId}/engraved.svg` (to engrave) and `engraved_alpha.png` (1024 px, the AR
+  reference) and records `manifest.placements[placementId] = {versionId, placement, engraveAreaSha256,
+  visibleInkRatio, clipped, hull, vectorSvg, alphaPng, createdAt}`. The same `placementId` overwrites.
+- Response `{status, processorVersion, placementId, versionId, visibleInkRatio, clipped, artwork {aspectRatio,
+  hull}, outputs {vectorSvg, alphaPng, manifest}}`.
+
+## AR scannability (`POST /v1/ar/check`) and AR target (`POST /v1/ar/target`)
+
+`app/processing/ar_check.py` holds the AR scanner's matcher (SIFT 1800 features, contrast 0.023, edge 12;
+reference variants 240/420/680/960 px x two polarities; ratio test 0.76; RANSAC 3.5 px; >= 12 inliers, inlier
+ratio >= 0.48, hull coverage >= 6.5 %; convex quad checks; template correlation >= 0.34) and must stay
+identical to the scanner; `CHECKER_VERSION` (`ar-sift-1`) changes with any parameter.
+
+- `/v1/ar/check` `{sourceId, outputPrefix, artworkKey (under outputPrefix), artworkSizeMm? [w, h],
+  includeSizeSweep?, context?}`. The artwork (alpha PNG: `255 - alpha`; else grayscale, dark ink on white) is
+  photographed in 8 simulated ways on a 960x720 metal-grey frame: straight, rotated 15°, small (45 %),
+  blur + noise, tilted 25 % horizontally / vertically, light engraving on a dark plate, low contrast.
+  Verdict: `TOT` (straight matched, >= 7/8), `DAT` (>= 5/8), `YEU` (< 5/8), `KHONG_QUET_DUOC` (straight
+  not matched, or no ink). `includeSizeSweep` adds widths 120..560 px x 5 photos: `minWidthPx` = smallest
+  width from which every larger width matches >= 4/5, `minPxPerMm` with `artworkSizeMm` (a fingerprint
+  sweep takes ~15 s). The report is stored at `ar-check/{sha256[:16]}-{checkerVersion}[-sweep[-{w}mm]].json`
+  and answered again for the same artwork bytes and options (`reused: true`).
+  Response `{status, processorVersion, checkerVersion, verdict, label, passed, total, features, inkRatio,
+  cases [{code, name, matched, inliers, correlation}], sizeSweep?, minWidthPx?, minPxPerMm?, artwork {key,
+  sha256}, outputs {report}, reused}`. Undecodable artwork: `422 IMAGE_UNREADABLE`.
+- `/v1/ar/target` `{orderId, ringItemId, kind FINGERPRINT|SOUNDWAVE, templateCode, artworkKey, artworkSizeMm,
+  sourceId?, context?}` writes under `personalization/ar/{orderId}/{ringItemId}/`: `target.png` (the exact
+  scanner reference: grayscale, dark ink on white, cropped to the ink + 12 px) and `target.json`
+  (`scheme: MEMORA_AR_TARGET_v1`, kind, templateCode, ids, artwork key + sha256, artworkSizeMm, reference
+  {key, sha256, widthPx, heightPx, sizeMm, ink}, checkerVersion, arCheck summary, processorVersion,
+  createdAt). No ink: `422 ARTWORK_EMPTY`. Response `{status, processorVersion, checkerVersion,
+  targetPrefix, referenceSizeMm, arCheck {verdict, label, passed, total, features}, outputs {targetPng,
+  targetJson}}`.
+
+New error codes (422): `PLACEMENT_TOO_SMALL`, `PLACEMENT_MOSTLY_OUTSIDE`, `ARTWORK_EMPTY`.
+
 ## Cấu trúc thư mục
 
 ```text
 app/
   main.py                  create_app(): FastAPI, lifespan, router, handler, bật/tắt /docs (uvicorn app.main:app)
   api/
-    routes/                health.py, fingerprint.py, soundwave.py: các endpoint HTTP
+    routes/                health.py, fingerprint.py, soundwave.py, ar.py: các endpoint HTTP
     dependencies.py        require_secret + security scheme WorkerSecret (X-Memora-Worker-Secret)
     exception_handlers.py  mọi lỗi (WorkerError, HTTP, validation, bất ngờ) thành error envelope
     middleware.py          X-Request-Id, log context, kiểm secret trước khi báo lỗi body
     responses.py           envelope thành công/lỗi và ví dụ OpenAPI cho từng endpoint
   core/                    config.py (env, Settings), errors.py (mã lỗi), logging.py, version.py
-  schemas/                 model Pydantic: common (envelope, key), fingerprint, soundwave, health
-  processing/              fingerprint.py, fingerprint_design.py, soundwave.py, wavecode.py, wavecode_styles.py: pipeline xử lý ảnh/audio
+  schemas/                 model Pydantic: common (envelope, key), fingerprint (cả placement), soundwave, ar, health
+  processing/              fingerprint.py, fingerprint_design.py, placement.py (cắt theo vùng khắc), soundwave.py,
+                           wavecode.py, wavecode_styles.py, ar_check.py (bộ so khớp của AR scanner), ar_service.py
   storage/s3.py            truy cập Garage qua S3 API
 tests/
   api/                     test endpoint, envelope, auth, docs
-  processing/              test pipeline fingerprint, soundwave, wavecode
+  processing/              test pipeline fingerprint, soundwave, wavecode, ar_check
 ```
 
 ## Environment

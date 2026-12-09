@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .common import OutputFile, PngOutputFile, PrefixedRequest, check_key
 
@@ -175,3 +176,149 @@ class FrameShapePreset(BaseModel):
 class FingerprintPresetsResponse(BaseModel):
     defaultShape: FrameShape
     shapes: list[FrameShapePreset]
+
+
+# ---------------------------------------------------------------- engraved placement
+PLACEMENT_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+
+
+def _point(value: list[float], name: str, limit: float = 50.0) -> list[float]:
+    if len(value) != 2 or not all(math.isfinite(v) and abs(v) <= limit for v in value):
+        raise ValueError(f"{name} must be [x, y] in millimetres within +/-{limit:g}")
+    return value
+
+
+class PlacementInput(BaseModel):
+    """Where the artwork sits on the engraving plate: template millimetres, x right, y up."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    centerMm: list[float]
+    sizeMm: float = Field(gt=0, le=30)
+    rotationDeg: float = Field(default=0, ge=-360, le=360)
+
+    @field_validator("centerMm")
+    @classmethod
+    def _center(cls, value: list[float]) -> list[float]:
+        return _point(value, "centerMm")
+
+
+class EngraveCircle(BaseModel):
+    """A circle in template millimetres (forbidden zone or the disk cut out of a boundary)."""
+
+    model_config = ConfigDict(extra="ignore")  # template entries carry a free-text "reason"
+
+    type: Literal["circle"] = "circle"
+    center: list[float]
+    radius: float = Field(gt=0, le=50)
+
+    @field_validator("center")
+    @classmethod
+    def _center(cls, value: list[float]) -> list[float]:
+        return _point(value, "center")
+
+
+class EngraveRect(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    center: list[float]
+    size: list[float]
+    corner_radius: float = Field(default=0, ge=0, le=50)
+
+    @field_validator("center")
+    @classmethod
+    def _center(cls, value: list[float]) -> list[float]:
+        return _point(value, "center")
+
+    @field_validator("size")
+    @classmethod
+    def _size(cls, value: list[float]) -> list[float]:
+        if len(value) != 2 or not all(math.isfinite(v) and 0 < v <= 100 for v in value):
+            raise ValueError("size must be [width, height] in millimetres")
+        return value
+
+
+class EngraveBoundary(BaseModel):
+    """`engrave_surface.boundary` of a ring template, passed verbatim (snake_case keys).
+
+    `polygon_mm` wins when present (exact outline, e.g. SIGNET_002); otherwise `rounded_rect` uses
+    center/size/corner_radius and `rounded_rect_minus_disk` uses rect minus minus_disk.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    type: Literal["rounded_rect", "rounded_rect_minus_disk", "polygon"]
+    center: list[float] | None = None
+    size: list[float] | None = None
+    corner_radius: float = Field(default=0, ge=0, le=50)
+    rect: EngraveRect | None = None
+    minus_disk: EngraveCircle | None = None
+    polygon_mm: list[list[float]] | None = Field(default=None, min_length=3, max_length=1024)
+
+    @model_validator(mode="after")
+    def _shape(self) -> EngraveBoundary:
+        if self.polygon_mm is not None:
+            for p in self.polygon_mm:
+                _point(p, "polygon_mm point")
+            return self
+        if self.type == "polygon":
+            raise ValueError("polygon boundary needs polygon_mm")
+        if self.type == "rounded_rect":
+            EngraveRect(
+                center=self.center or [], size=self.size or [], corner_radius=self.corner_radius
+            )
+        elif self.rect is None or self.minus_disk is None:
+            raise ValueError("rounded_rect_minus_disk needs rect and minus_disk")
+        return self
+
+
+class EngraveArea(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    boundary: EngraveBoundary
+    forbiddenZones: list[EngraveCircle] = Field(default_factory=list, max_length=20)
+
+
+class RenderPlacementRequest(PrefixedRequest):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "sourceId": "3f2b6c1e-8a4d-4c55-9a77-0d1e2f3a4b5c",
+                    "outputPrefix": "personalization/fingerprint/{orderId}/selected/{sourceId}/",
+                    "versionId": "v1",
+                    "placementId": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+                    "placement": {"centerMm": [0.3, -0.3], "sizeMm": 6.0, "rotationDeg": 15},
+                    "engraveArea": {
+                        "boundary": {
+                            "type": "rounded_rect",
+                            "center": [0, 0],
+                            "size": [9.0, 8.0],
+                            "corner_radius": 0.9,
+                        },
+                        "forbiddenZones": [
+                            {"type": "circle", "center": [-3.55, 2.95], "radius": 1.4}
+                        ],
+                    },
+                }
+            ]
+        }
+    )
+
+    versionId: str = Field(pattern=VERSION_ID_PATTERN)
+    placementId: str = Field(pattern=PLACEMENT_ID_PATTERN)
+    placement: PlacementInput
+    engraveArea: EngraveArea
+    minEngraveSizeMm: float | None = Field(default=None, ge=0, le=30)
+    scaleMinMm: float | None = Field(default=None, ge=0, le=30)
+
+
+class RenderPlacementResponse(BaseModel):
+    status: Literal["READY"] = "READY"
+    processorVersion: str
+    placementId: str
+    versionId: str
+    visibleInkRatio: float
+    clipped: bool
+    artwork: Artwork
+    outputs: FingerprintOutputs

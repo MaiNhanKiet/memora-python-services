@@ -65,7 +65,9 @@ def test_render_writes_only_requested_style_files(client, auth, store):
     assert set(entry["vectorSvg"]) == {"key", "sha256", "sizeBytes", "contentType"}
     assert {"widthPx", "heightPx"} <= set(entry["alphaPng"])
     wc = manifest(store)["wavecode"]
-    assert set(wc) == {"scheme", "levels", "checkBars", "bars", "style", "styles"}
+    keys = {"scheme", "levels", "checkBars", "bars", "style", "styles", "geometryVersion"}
+    assert set(wc) == keys
+    assert wc["geometryVersion"] == 2
     assert wc["style"] == "HAIRLINE" and wc["styles"] == {"HAIRLINE": entry}
 
 
@@ -205,3 +207,15 @@ def test_select_invalid_body_is_400(client, auth, over):
     body = {k: v for k, v in body.items() if v is not None}
     r = client.post(SELECT, json=body, headers=auth)
     assert r.status_code == 400 and r.json()["code"] == "INVALID_REQUEST"
+
+
+def test_older_geometry_is_rerendered_not_reused(client, auth, store, puts):
+    render(client, auth, "HAIRLINE")
+    doc = manifest(store)
+    doc["wavecode"].pop("geometryVersion")  # a manifest written before geometry 2
+    store[PREFIX + "manifest.json"] = (json.dumps(doc).encode(), "application/json")
+    puts.clear()
+    data = render(client, auth, "HAIRLINE")
+    assert data["reused"] is False and svg_key("HAIRLINE") in puts
+    assert data["wavecode"]["geometryVersion"] == 2
+    assert 'data-geometry="2"' in store[svg_key("HAIRLINE")][0].decode()
