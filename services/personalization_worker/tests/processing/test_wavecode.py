@@ -6,6 +6,7 @@ import pytest
 from PIL import Image
 
 from app.processing import wavecode
+from app.processing.wavecode_styles import STYLES
 
 LEVELS = [3, 5, 6, 4, 2, 1, 4, 6, 7, 5, 3, 2, 4, 5, 6, 3, 2, 1]
 BARS = [7, 3, 5, 6, 4, 2, 1, 4, 6, 7, 5, 7, 5, 3, 2, 4, 5, 6, 3, 2, 1, 5, 7]
@@ -148,10 +149,11 @@ def test_hairline_has_thin_bars_and_no_centre_line():
     assert svg.count("<rect") == 23 and len(rects) == 23
     offset = (8.5 - 8.2912) / 2
     for i, (x, _y, w, h) in enumerate(rects):
-        assert w == 0.1
+        assert w == 0.14  # geometry 2: 0.10 mm bars were too thin for the AR scanner
         assert x + w / 2 == pytest.approx(offset + 0.08 + i * 0.3696, abs=1e-4)
         assert h == pytest.approx(wavecode.LEVEL_HEIGHTS_MM[bars[i]], abs=1e-4)
-    assert 'rx="0.0500"' in svg and "polyline" not in svg
+    assert 'rx="0.0700"' in svg and "polyline" not in svg
+    assert 'data-geometry="2"' in svg
 
 
 def test_classic_has_23_rects_and_centre_line():
@@ -165,7 +167,7 @@ def test_oscilloscope_is_one_alternating_polyline():
     assert svg.count("<polyline") == 1 and "<rect" not in svg
     for attr in (
         'fill="none"',
-        'stroke-width="0.09"',
+        'stroke-width="0.13"',
         'stroke-linejoin="round"',
         'stroke-linecap="round"',
     ):
@@ -177,17 +179,43 @@ def test_oscilloscope_is_one_alternating_polyline():
     assert pts[0] == pytest.approx((centre0 - 0.15, 1.0), abs=1e-4)
     assert pts[-1][1] == 1.0
     assert pts[-1][0] == pytest.approx(centre0 + 22 * 0.3696 + 0.15, abs=1e-4)
+    amp = 1 - 0.13 / 2.0  # peaks scaled so the 0.13 mm stroke stays inside the 2.0 mm canvas
     for i, level in enumerate(bars):
         x, y = pts[i + 1]
-        half = wavecode.LEVEL_HEIGHTS_MM[level] / 2
+        half = amp * wavecode.LEVEL_HEIGHTS_MM[level] / 2
         assert x == pytest.approx(centre0 + i * 0.3696, abs=1e-4)
         assert y == pytest.approx(1.0 - half if i % 2 == 0 else 1.0 + half, abs=1e-4)
+        assert 0.065 - 1e-6 <= y <= 2.0 - 0.065 + 1e-6
 
 
 def test_sample_svg_matches_reference_points():
     svg = wavecode.sample_svg("OSCILLOSCOPE")
-    assert 'points="0.0344,1 0.1844,0 0.554,1.5429 0.9236,0.2286' in svg
+    # Level-7 peaks sit at 0.065 mm (half the 0.13 mm stroke) instead of on the canvas edge.
+    assert 'points="0.0344,1 0.1844,0.065 0.554,1.5076 0.9236,0.2787' in svg
     assert svg.endswith(
-        '8.3156,0 8.4656,1" fill="none" stroke="#000" stroke-width="0.09" '
+        '8.3156,0.065 8.4656,1" fill="none" stroke="#000" stroke-width="0.13" '
         'stroke-linejoin="round" stroke-linecap="round"/></svg>\n'
     )
+
+
+def test_oscilloscope_png_stroke_stays_inside_canvas():
+    _, bars = wavecode.build_bars([7] * 18)
+    png = Image.open(io.BytesIO(wavecode.render_png(bars, "OSCILLOSCOPE")))
+    alpha = np.asarray(png.split()[3])
+
+    def longest_run(row: np.ndarray) -> int:
+        best = cur = 0
+        for opaque in row > 128:
+            cur = cur + 1 if opaque else 0
+            best = max(best, cur)
+        return best
+
+    # The round peaks only touch the edge rows (a clipped stroke leaves flat runs of ~34 px).
+    assert longest_run(alpha[0]) <= 12 and longest_run(alpha[-1]) <= 12
+    assert alpha[1:20].max() > 128  # the peaks still reach close to the edge
+
+
+@pytest.mark.parametrize("style", ["HAIRLINE", "OSCILLOSCOPE"])
+def test_presets_describe_the_new_stroke_widths(style):
+    desc = STYLES[style].description
+    assert ("0,14 mm" if style == "HAIRLINE" else "0,13 mm") in desc
