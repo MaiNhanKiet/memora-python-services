@@ -19,13 +19,13 @@ install -m 0755 -o root -g root "${REPO_ROOT}/deploy/host/memora-python-deploy.s
 install -m 0644 -o root -g root "${REPO_ROOT}/deploy/arcane/memora-python-services.compose.yaml" \
   "${DEST}/python-services/compose.yaml"
 
-if [[ ! -f "${DEST}/secrets/python-services.env" ]]; then
+if [[ ! -f "${DEST}/secrets/python.env" ]]; then
   install -m 0600 -o root -g root "${REPO_ROOT}/deploy/arcane/memora-python-services.env.example" \
-    "${DEST}/secrets/python-services.env.example"
-  echo "Create ${DEST}/secrets/python-services.env (root:root 0600): copy the .env of the Arcane"
-  echo "project memora-python-services. ${DEST}/secrets/python-services.env.example lists the keys."
+    "${DEST}/secrets/python.env.example"
+  echo "Create ${DEST}/secrets/python.env (root:root 0600): copy the .env of the Arcane"
+  echo "project memora-python-services. ${DEST}/secrets/python.env.example lists the keys."
 else
-  echo "keep existing ${DEST}/secrets/python-services.env"
+  echo "keep existing ${DEST}/secrets/python.env"
 fi
 
 if [[ ! -f /etc/sudoers.d/memora-python-deploy ]]; then
