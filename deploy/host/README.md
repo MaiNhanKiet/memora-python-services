@@ -45,18 +45,18 @@ so the running containers and the volume `memora-python-services_lightrag-data` 
 ## One-time setup (administrator, on the Mini PC)
 
 1. **Runner for this repository.** Personal-account runners belong to one repository, so the
-   backend runner cannot take these jobs. Create an OS user without docker access, then register a
-   second runner in its own folder:
+   backend runner cannot take these jobs. Same layout as the other runners on the Mini PC
+   (`/opt/actions-runner/{memora-backend,memora-web,memora-portal}`, users `runner-memora-*`,
+   runner 2.338.2). Unlike web/portal, this user is **not** in group `docker` (backend model):
    ```bash
-   sudo useradd -m -s /bin/bash runner-memora-python
-   sudo -iu runner-memora-python
-   mkdir actions-runner && cd actions-runner
-   # download + extract the Linux x64 runner shown on
-   # GitHub → memora-python-services → Settings → Actions → Runners → New self-hosted runner
-   ./config.sh --url https://github.com/MaiNhanKiet/memora-python-services --token <TOKEN> \
-     --name optiplex-python --labels self-hosted,Linux,X64 --unattended
-   exit
-   cd /home/runner-memora-python/actions-runner
+   sudo useradd --system --home-dir /opt/actions-runner/memora-python --shell /bin/bash runner-memora-python
+   sudo install -d -m 0755 -o runner-memora-python -g runner-memora-python /opt/actions-runner/memora-python
+   cd /opt/actions-runner/memora-python
+   sudo -u runner-memora-python curl -fsSLo runner.tar.gz      https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz
+   echo "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40  runner.tar.gz" | sha256sum -c -
+   sudo -u runner-memora-python tar xzf runner.tar.gz && sudo rm runner.tar.gz
+   # token: gh api -X POST repos/MaiNhanKiet/memora-python-services/actions/runners/registration-token --jq .token
+   sudo -u runner-memora-python ./config.sh --unattended      --url https://github.com/MaiNhanKiet/memora-python-services      --token <TOKEN> --name memora-python-runner --work _work
    sudo ./svc.sh install runner-memora-python && sudo ./svc.sh start
    ```
 2. **Helper and Compose file:**
