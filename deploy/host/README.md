@@ -36,10 +36,10 @@ Files on the Mini PC (root only):
 /opt/memora/bin/memora-python-deploy        helper (from deploy/host/memora-python-deploy.sh)
 /opt/memora/python-services/compose.yaml    from deploy/arcane/memora-python-services.compose.yaml
 /opt/memora/python-services/release.env     PERSONALIZATION_WORKER_TAG / LIGHTRAG_TAG, written by the helper
-/opt/memora/secrets/python-services.env     secrets, copied from the Arcane project (root:root 0600)
+/opt/memora/secrets/python.env              secrets, copied from the Arcane project (root:root 0600)
 ```
 
-Tags in `release.env` override the ones in `python-services.env`. The project name stays `memora-python-services`,
+Tags in `release.env` override the ones in `python.env`. The project name stays `memora-python-services`,
 so the running containers and the volume `memora-python-services_lightrag-data` are kept.
 
 ## One-time setup (administrator, on the Mini PC)
@@ -68,7 +68,7 @@ so the running containers and the volume `memora-python-services_lightrag-data` 
    sudo bash /tmp/mps/deploy/host/install-python-deploy-helper.sh
    ```
 3. **Secrets:** like `web.env` / `portal.env`, copy the `.env` of the Arcane project to
-   `/opt/memora/secrets/python-services.env` (root:root, 0600), never into the runner folder (its
+   `/opt/memora/secrets/python.env` (root:root, 0600), never into the runner folder (its
    `.env` is the runner's own file and the runner user can read it). `/opt/memora/secrets/ghcr.env`
    already exists for the backend and is reused.
 4. **sudoers:**

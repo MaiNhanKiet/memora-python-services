@@ -12,7 +12,7 @@ umask 077
 MEMORA_ROOT=/opt/memora
 STACK_DIR="${MEMORA_ROOT}/python-services"
 COMPOSE_FILE="${STACK_DIR}/compose.yaml"
-SECRETS_ENV="${MEMORA_ROOT}/secrets/python-services.env"
+SECRETS_ENV="${MEMORA_ROOT}/secrets/python.env"
 RELEASE_ENV="${STACK_DIR}/release.env"
 STATE_DIR="${MEMORA_ROOT}/state"
 LOCK_FILE="${STATE_DIR}/python-services-deploy.lock"
