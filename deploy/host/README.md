@@ -35,11 +35,11 @@ Files on the Mini PC (root only):
 ```
 /opt/memora/bin/memora-python-deploy        helper (from deploy/host/memora-python-deploy.sh)
 /opt/memora/python-services/compose.yaml    from deploy/arcane/memora-python-services.compose.yaml
-/opt/memora/python-services/.env            secrets, copied from the Arcane project (0600)
 /opt/memora/python-services/release.env     PERSONALIZATION_WORKER_TAG / LIGHTRAG_TAG, written by the helper
+/opt/memora/secrets/python-services.env     secrets, copied from the Arcane project (root:root 0600)
 ```
 
-Tags in `release.env` override the ones in `.env`. The project name stays `memora-python-services`,
+Tags in `release.env` override the ones in `python-services.env`. The project name stays `memora-python-services`,
 so the running containers and the volume `memora-python-services_lightrag-data` are kept.
 
 ## One-time setup (administrator, on the Mini PC)
@@ -52,11 +52,14 @@ so the running containers and the volume `memora-python-services_lightrag-data` 
    sudo useradd --system --home-dir /opt/actions-runner/memora-python --shell /bin/bash runner-memora-python
    sudo install -d -m 0755 -o runner-memora-python -g runner-memora-python /opt/actions-runner/memora-python
    cd /opt/actions-runner/memora-python
-   sudo -u runner-memora-python curl -fsSLo runner.tar.gz      https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz
+   sudo -u runner-memora-python curl -fsSLo runner.tar.gz \
+     https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz
    echo "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40  runner.tar.gz" | sha256sum -c -
    sudo -u runner-memora-python tar xzf runner.tar.gz && sudo rm runner.tar.gz
    # token: gh api -X POST repos/MaiNhanKiet/memora-python-services/actions/runners/registration-token --jq .token
-   sudo -u runner-memora-python ./config.sh --unattended      --url https://github.com/MaiNhanKiet/memora-python-services      --token <TOKEN> --name memora-python-runner --work _work
+   sudo -u runner-memora-python ./config.sh --unattended \
+     --url https://github.com/MaiNhanKiet/memora-python-services \
+     --token <TOKEN> --name memora-python-runner --work _work
    sudo ./svc.sh install runner-memora-python && sudo ./svc.sh start
    ```
 2. **Helper and Compose file:**
@@ -64,9 +67,10 @@ so the running containers and the volume `memora-python-services_lightrag-data` 
    git clone https://github.com/MaiNhanKiet/memora-python-services.git /tmp/mps
    sudo bash /tmp/mps/deploy/host/install-python-deploy-helper.sh
    ```
-3. **Secrets:** copy the `.env` of the Arcane project to `/opt/memora/python-services/.env`, then
-   `sudo chown root:root` and `sudo chmod 600` it. `/opt/memora/secrets/ghcr.env` already exists
-   for the backend and is reused.
+3. **Secrets:** like `web.env` / `portal.env`, copy the `.env` of the Arcane project to
+   `/opt/memora/secrets/python-services.env` (root:root, 0600), never into the runner folder (its
+   `.env` is the runner's own file and the runner user can read it). `/opt/memora/secrets/ghcr.env`
+   already exists for the backend and is reused.
 4. **sudoers:**
    ```bash
    sudo visudo -c -f /tmp/mps/deploy/host/sudoers.memora-python-deploy.example

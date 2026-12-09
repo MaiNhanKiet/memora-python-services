@@ -12,7 +12,7 @@ umask 077
 MEMORA_ROOT=/opt/memora
 STACK_DIR="${MEMORA_ROOT}/python-services"
 COMPOSE_FILE="${STACK_DIR}/compose.yaml"
-SECRETS_ENV="${STACK_DIR}/.env"
+SECRETS_ENV="${MEMORA_ROOT}/secrets/python-services.env"
 RELEASE_ENV="${STACK_DIR}/release.env"
 STATE_DIR="${MEMORA_ROOT}/state"
 LOCK_FILE="${STATE_DIR}/python-services-deploy.lock"
@@ -122,7 +122,7 @@ preflight() {
   command -v docker >/dev/null || die "docker not found"
   docker compose version >/dev/null 2>&1 || die "docker compose v2 not found"
   [[ -f "$COMPOSE_FILE" ]] || die "missing ${COMPOSE_FILE} (run install-python-deploy-helper.sh)"
-  [[ -f "$SECRETS_ENV" ]] || die "missing ${SECRETS_ENV} (copy the Arcane project .env there, mode 0600)"
+  [[ -f "$SECRETS_ENV" ]] || die "missing ${SECRETS_ENV} (copy the Arcane project .env there, root:root 0600)"
   docker network inspect "$NETWORK" >/dev/null 2>&1 || die "network ${NETWORK} missing (memora-infra down?)"
   install -d -m 0755 "$STATE_DIR" "$(dirname "$RELEASE_LOG")"
 }
