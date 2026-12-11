@@ -98,5 +98,9 @@ def placement_mostly_outside(ratio: float) -> WorkerError:
     )
 
 
+def frame_too_large(message: str) -> WorkerError:
+    return WorkerError(413, "FRAME_TOO_LARGE", message)
+
+
 def artwork_empty() -> WorkerError:
     return WorkerError(422, "ARTWORK_EMPTY", "The artwork has no ink to engrave or to scan.")

@@ -1,5 +1,6 @@
-"""POST /v1/ar/check and /v1/ar/target."""
+"""POST /v1/ar/check, /v1/ar/target and /v1/ar/scan."""
 
+import base64
 import json
 
 import cv2
@@ -115,3 +116,63 @@ def test_target_errors(client, auth, store, artwork):
     assert target(client, auth, kind="INITIALS").status_code == 400
     assert target(client, auth, templateCode="bar 001").status_code == 400
     assert target(client, {}).status_code == 401
+
+
+def _jpeg_b64(gray):
+    return base64.b64encode(cv2.imencode(".jpg", gray, [cv2.IMWRITE_JPEG_QUALITY, 90])[1]).decode()
+
+
+def scan(client, auth, frame, targets):
+    body = {"frameBase64": frame, "targets": targets}
+    return client.post("/v1/ar/scan", json=body, headers=auth)
+
+
+@pytest.fixture
+def two_targets(client, auth, store, artwork):
+    from app.processing import ar_service
+
+    ar_service.clear_reference_cache()
+    target(client, auth)
+    fp = ar_check.artwork_gray(store[ART_KEY][0])
+    other = np.full((400, 400), 255, np.uint8)
+    cv2.circle(other, (200, 200), 150, 0, 6)
+    cv2.putText(other, "X7", (110, 250), cv2.FONT_HERSHEY_SIMPLEX, 4, 0, 12)
+    store[PREFIX + "other.png"] = (cv2.imencode(".png", other)[1].tobytes(), "image/png")
+    png_key = f"personalization/ar/{ORDER_ID}/{RING_ITEM_ID}/target.png"
+    yield fp, [{"id": "other", "key": PREFIX + "other.png"}, {"id": "ring", "key": png_key}]
+    ar_service.clear_reference_cache()
+
+
+def test_scan_finds_the_ring_in_a_frame(client, auth, two_targets):
+    art, targets = two_targets
+    frame = ar_check.synth_frame(art, angle=12, tilt=0.15)
+    missing = {"id": "gone", "key": PREFIX + "missing.png"}
+    res = scan(client, auth, _jpeg_b64(frame), [*targets, missing])
+    assert res.status_code == 200, res.text
+    data = res.json()["data"]
+    assert data["matched"] is True and data["targetId"] == "ring"
+    assert data["confidence"] > 0.3 and data["inliers"] >= ar_check.MIN_MATCHES
+    assert len(data["quad"]) == 4 and data["skipped"] == ["gone"]
+    assert (data["frameWidth"], data["frameHeight"]) == (frame.shape[1], frame.shape[0])
+    big = cv2.resize(frame, (1920, 1440))  # scaled to 960 for matching, quad in frame pixels
+    data = scan(client, auth, _jpeg_b64(big), targets).json()["data"]
+    assert data["targetId"] == "ring" and max(x for x, _ in data["quad"]) > 960
+
+
+def test_scan_without_the_ring_does_not_match(client, auth, two_targets):
+    _art, targets = two_targets
+    blank = np.full((720, 960), 128, np.uint8)
+    data = scan(client, auth, _jpeg_b64(blank), targets).json()["data"]
+    assert data["matched"] is False and data["targetId"] is None and data["quad"] is None
+
+
+def test_scan_errors(client, auth, two_targets):
+    _art, targets = two_targets
+    frame = _jpeg_b64(np.full((10, 10), 128, np.uint8))
+    assert scan(client, {}, frame, targets).status_code == 401
+    assert scan(client, auth, frame, []).status_code == 400
+    assert scan(client, auth, frame, [{"id": "x", "key": "other/x.png"}]).status_code == 400
+    bad = scan(client, auth, "@@not-base64@@@@", targets)
+    assert bad.status_code == 400 and bad.json()["code"] == "INVALID_REQUEST"
+    junk = scan(client, auth, base64.b64encode(b"not an image at all").decode(), targets)
+    assert junk.status_code == 422 and junk.json()["code"] == "IMAGE_UNREADABLE"
