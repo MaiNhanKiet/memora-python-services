@@ -22,6 +22,7 @@ Contract (source of truth, change it there first):
 | POST | `/v1/fingerprint/render-placement` | Accepted version placed on the plate (free size/rotation), cut to the engraving area: `placements/{placementId}/engraved.svg` + `engraved_alpha.png`, `visibleInkRatio`. |
 | POST | `/v1/ar/check` | AR scannability of an artwork: the AR scanner's matcher on 8 simulated photos, verdict `TOT` / `DAT` / `YEU` / `KHONG_QUET_DUOC`, optional size sweep. |
 | POST | `/v1/ar/target` | AR target of one ring item: `personalization/ar/{orderId}/{ringItemId}/target.png` + `target.json`. |
+| POST | `/v1/ar/scan` | One camera frame against up to 200 reference images: best matching `targetId`, confidence and quad. |
 
 Every `/v1` call needs header `X-Memora-Worker-Secret` (constant-time compare, `401` otherwise).
 Responses use the same envelope as the API Gateway:
@@ -208,6 +209,12 @@ identical to the scanner; `CHECKER_VERSION` (`ar-sift-1`) changes with any param
   createdAt). No ink: `422 ARTWORK_EMPTY`. Response `{status, processorVersion, checkerVersion,
   targetPrefix, referenceSizeMm, arCheck {verdict, label, passed, total, features}, outputs {targetPng,
   targetJson}}`.
+- `/v1/ar/scan` `{frameBase64 (JPEG/PNG, <= 3 MB, <= 4096 px a side), targets [{id, key}] (1..200)}`:
+  the frame is scaled to a 960 px long side and matched with the same matcher against each target
+  (references are cached per key for 10 minutes). Response `{status, checkerVersion, matched, targetId?,
+  confidence?, inliers?, correlation?, quad? (4 [x, y] corners in frame pixels), frameWidth, frameHeight,
+  skipped [ids missing, unreadable or without ink]}`. The frame is never stored nor logged. Bad base64:
+  `400 INVALID_REQUEST`; undecodable frame: `422 IMAGE_UNREADABLE`; too large: `413 FRAME_TOO_LARGE`.
 
 New error codes (422): `PLACEMENT_TOO_SMALL`, `PLACEMENT_MOSTLY_OUTSIDE`, `ARTWORK_EMPTY`.
 
