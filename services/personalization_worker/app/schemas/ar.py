@@ -166,3 +166,52 @@ class ArTargetResponse(BaseModel):
     referenceSizeMm: list[float]
     arCheck: ArCheckSummary
     outputs: ArTargetOutputs
+
+
+SCAN_MAX_TARGETS = 200
+SCAN_FRAME_MAX_BASE64 = 4 * 1024 * 1024  # ~3 MB of JPEG/PNG bytes
+
+
+class ArScanTarget(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    key: str
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, value: str) -> str:
+        return check_key(value)
+
+
+class ArScanRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "frameBase64": "/9j/4AAQSkZJRgABAQ...",
+                    "targets": [
+                        {
+                            "id": "5c1f0e7a-3b2d-4e8f-9a6b-1c2d3e4f5a6b",
+                            "key": "personalization/ar/{orderId}/{ringItemId}/target.png",
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+
+    frameBase64: str = Field(min_length=16, max_length=SCAN_FRAME_MAX_BASE64)
+    targets: list[ArScanTarget] = Field(min_length=1, max_length=SCAN_MAX_TARGETS)
+
+
+class ArScanResponse(BaseModel):
+    status: Literal["READY"] = "READY"
+    checkerVersion: str
+    matched: bool
+    targetId: str | None = None
+    confidence: float | None = None
+    inliers: int | None = None
+    correlation: float | None = None
+    quad: list[list[float]] | None = None  # 4 corners [x, y] in the frame's own pixels
+    frameWidth: int
+    frameHeight: int
+    skipped: list[str] = []

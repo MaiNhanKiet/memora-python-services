@@ -170,12 +170,28 @@ def _quad(H: np.ndarray | None, shape: tuple[int, int], R: Reference) -> np.ndar
     return q
 
 
-def locate(gray: np.ndarray, R: Reference, m: Matcher) -> dict[str, Any] | None:
-    """Best match of the reference in one frame, or None (the scanner's SEARCH result)."""
+def frame_features(gray: np.ndarray, m: Matcher) -> tuple[np.ndarray, np.ndarray] | None:
+    """SIFT points and descriptors of one frame (None: too few to match anything)."""
     kp, desc = m.sift.detectAndCompute(gray, None)
     if desc is None or len(kp) < MIN_MATCHES:
         return None
-    xy = np.float32([k.pt for k in kp])
+    return np.float32([k.pt for k in kp]), desc
+
+
+def locate(
+    gray: np.ndarray,
+    R: Reference,
+    m: Matcher,
+    features: tuple[np.ndarray, np.ndarray] | None = None,
+) -> dict[str, Any] | None:
+    """Best match of the reference in one frame, or None (the scanner's SEARCH result).
+
+    `features` are the frame's `frame_features`, computed once when one frame is matched
+    against several references."""
+    found = features if features is not None else frame_features(gray, m)
+    if found is None:
+        return None
+    xy, desc = found
     best = None
     for _size, _inv, refpts, rd in R.variants:
         good: dict[int, Any] = {}
@@ -203,7 +219,8 @@ def locate(gray: np.ndarray, R: Reference, m: Matcher) -> dict[str, Any] | None:
         coverage = abs(cv2.contourArea(cv2.convexHull(src[inliers]))) / (R.width * R.height)
         if coverage < MIN_COVERAGE:
             continue
-        if _quad(H, gray.shape, R) is None:
+        quad = _quad(H, gray.shape, R)
+        if quad is None:
             continue
         corr = _similarity(gray, H, R)
         if corr < MIN_CORRELATION:
@@ -213,7 +230,12 @@ def locate(gray: np.ndarray, R: Reference, m: Matcher) -> dict[str, Any] | None:
             0.35 * min(n / 55, 1) + 0.25 * ratio + 0.20 * min(coverage / 0.35, 1) + 0.20 * corr,
         )
         if best is None or conf > best["confidence"]:
-            best = {"inliers": n, "correlation": round(corr, 3), "confidence": round(conf, 3)}
+            best = {
+                "inliers": n,
+                "correlation": round(corr, 3),
+                "confidence": round(conf, 3),
+                "quad": quad,
+            }
     return best
 
 
