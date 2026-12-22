@@ -67,6 +67,24 @@ def analyze_timeout(seconds: float) -> ServiceError:
     return ServiceError(504, "ANALYZE_TIMEOUT", f"The analysis took longer than {seconds:g} s.")
 
 
+def ring_design_timeout(seconds: float) -> ServiceError:
+    return ServiceError(
+        504, "RING_DESIGN_TIMEOUT", f"The ring design analysis took longer than {seconds:g} s."
+    )
+
+
+def ring_design_invalid_output() -> ServiceError:
+    return ServiceError(
+        502, "RING_DESIGN_INVALID_OUTPUT", "The model returned an invalid ring design result."
+    )
+
+
+def ring_design_refused() -> ServiceError:
+    return ServiceError(
+        422, "RING_DESIGN_REFUSED", "The model declined this description; ask for another one."
+    )
+
+
 def analyze_invalid_output() -> ServiceError:
     return ServiceError(
         502, "ANALYZE_INVALID_OUTPUT", "The model returned an invalid analysis result."

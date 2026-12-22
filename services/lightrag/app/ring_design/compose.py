@@ -1,0 +1,373 @@
+"""Deterministic post-processing: the model reports, code decides.
+
+- The notice is a fixed text shown only when `restrictedTopics` is not empty (decision 2026-12-22),
+  plus a fixed sentence when the customer wants several materials (one material per ring).
+- The final status follows the required fields, not the model's word.
+- Answers the customer picked always win over the model's spec.
+- The Meshy prompt always ends with the fixed single-material and wearability constraints.
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from typing import Any
+
+from ..core.errors import ring_design_invalid_output
+from .models import (
+    ENUM_FIELDS,
+    MAX_COUNT,
+    REQUIRED_FIELDS,
+    TEXT_FIELDS,
+    Answer,
+    Language,
+    ModelOutput,
+    Question,
+    QuestionOption,
+    RestrictedTopic,
+    RingSpec,
+    SpecField,
+    Status,
+)
+
+MAX_QUESTIONS = 2
+MAX_OPTIONS = 5
+MAX_MESHY_DESCRIPTION = 450
+
+NOTICE: dict[Language, str] = {
+    "vi": (
+        "Lưu ý rằng ta chỉ đang tạo hình dáng của nhẫn, về phần size, màu nhẫn dựa trên vật liệu, "
+        "đá được đính ở đâu, text là gì và được khắc ở đâu thì bạn sẽ có thể hoàn thành ở các bước "
+        "sau sau khi đã tạo được phôi nhẫn custom mới."
+    ),
+    "en": (
+        "Please note that we are only creating the shape of the ring. The size, the colour (which "
+        "comes from the material), where stones are set and what text is engraved where can all be "
+        "completed in the next steps, once your new custom ring blank has been created."
+    ),
+}
+MULTI_MATERIAL_NOTICE: dict[Language, str] = {
+    "vi": "Mỗi nhẫn chỉ làm từ một vật liệu, nên không phối nhiều màu hoặc nhiều chất liệu trên "
+    "cùng một nhẫn được.",
+    "en": "Each ring is made of a single material, so several colours or materials cannot be "
+    "combined on one ring.",
+}
+READY_TEXT: dict[Language, str] = {
+    "vi": "Mình đã đủ thông tin để tạo phôi nhẫn. Bạn xem lại mô tả bên dưới, cần chỉnh gì cứ "
+    "nhắn thêm nhé.",
+    "en": "I have everything needed to create the ring blank. Please check the description below "
+    "and tell me if you want to change anything.",
+}
+OUT_OF_SCOPE_TEXT: dict[Language, str] = {
+    "vi": "Mình chỉ hỗ trợ mô tả hình dáng phôi nhẫn. Bạn muốn chiếc nhẫn của mình có hình gì?",
+    "en": "I can only help describe the shape of the ring blank. What shape would you like?",
+}
+MESHY_CONSTRAINTS = (
+    "Single-material monochrome metal ring, no color, no gemstones, no enamel, no text. "
+    # Stones are placed later anywhere in the studio: the blank must not carry fake settings.
+    "No stone settings, no prongs, no empty bezels or holes. "
+    "Wearable, smooth edges, no floating parts."
+)
+
+ENUM_LABELS: dict[Language, dict[str, dict[str, str]]] = {
+    "vi": {
+        "placement": {
+            "TOP": "Nổi trên mặt nhẫn",
+            "WRAP": "Uốn quanh ngón, làm thành bản nhẫn",
+            "REPEAT": "Hình nhỏ lặp lại dọc bản nhẫn",
+            "OPEN_ENDS": "Nhẫn hở, hai đầu ôm nhau",
+        },
+        "style": {
+            "REALISTIC": "Tả thực",
+            "STYLIZED": "Cách điệu mềm mại",
+            "MINIMAL": "Tối giản nét mảnh",
+            "GEOMETRIC": "Hình học",
+            "VINTAGE": "Cổ điển",
+        },
+    },
+    "en": {
+        "placement": {
+            "TOP": "On the ring face",
+            "WRAP": "Wrapping around the finger as the band",
+            "REPEAT": "Small motif repeated along the band",
+            "OPEN_ENDS": "Open ring, the two ends meeting",
+        },
+        "style": {
+            "REALISTIC": "Realistic",
+            "STYLIZED": "Softly stylized",
+            "MINIMAL": "Minimal thin line",
+            "GEOMETRIC": "Geometric",
+            "VINTAGE": "Vintage",
+        },
+    },
+}
+FALLBACK_QUESTION: dict[Language, dict[str, str]] = {
+    "vi": {
+        "subject": "Bạn muốn chiếc nhẫn của mình có hình gì?",
+        "subjectDetail": "Bạn muốn {subject} cụ thể là loại nào?",
+        "placement": "Bạn muốn hình nằm ở đâu trên nhẫn?",
+        "style": "Bạn thích phong cách tạo hình nào?",
+    },
+    "en": {
+        "subject": "What shape would you like your ring to have?",
+        "subjectDetail": "Which kind of {subject} would you like?",
+        "placement": "Where should the motif sit on the ring?",
+        "style": "Which style do you prefer?",
+    },
+}
+
+
+# Generic subjects always need a specific kind (decision 2026-12-22): matched in code after
+# removing diacritics and filler words, so the question never depends on the model remembering it.
+GENERIC_SUBJECTS: dict[str, str] = {
+    "ca": "fish",
+    "fish": "fish",
+    "hoa": "flower",
+    "flower": "flower",
+    "rong": "dragon",
+    "dragon": "dragon",
+    "chim": "bird",
+    "bird": "bird",
+    "la": "leaf",
+    "la cay": "leaf",
+    "leaf": "leaf",
+}
+_FILLER_WORDS = {"hinh", "con", "bong", "chiec", "cai", "mot", "a", "an", "the"}
+KIND_OPTIONS: dict[str, dict[Language, list[str]]] = {
+    "fish": {
+        "vi": ["Cá koi", "Cá chép", "Cá betta", "Cá ngựa"],
+        "en": ["Koi", "Carp", "Betta fish", "Seahorse"],
+    },
+    "flower": {
+        "vi": ["Hoa hồng", "Hoa sen", "Hoa mai", "Hoa cúc", "Hoa anh đào"],
+        "en": ["Rose", "Lotus", "Apricot blossom", "Daisy", "Cherry blossom"],
+    },
+    "dragon": {
+        "vi": ["Rồng Á Đông (thân dài, không cánh)", "Rồng phương Tây (có cánh)"],
+        "en": ["Eastern dragon (long body, no wings)", "Western dragon (winged)"],
+    },
+    "bird": {
+        "vi": ["Chim hạc", "Chim én", "Phượng hoàng", "Cú mèo", "Chim bồ câu"],
+        "en": ["Crane", "Swallow", "Phoenix", "Owl", "Dove"],
+    },
+    "leaf": {
+        "vi": ["Lá phong", "Lá nguyệt quế", "Lá bạch quả", "Lá monstera", "Lá ô liu"],
+        "en": ["Maple leaf", "Laurel leaf", "Ginkgo leaf", "Monstera leaf", "Olive leaf"],
+    },
+}
+
+
+def _plain(text: str) -> str:
+    """Lowercase, no diacritics (đ -> d), single spaces."""
+    decomposed = unicodedata.normalize("NFD", text.lower().replace("đ", "d"))
+    stripped = "".join(c for c in decomposed if unicodedata.category(c) != "Mn")
+    return " ".join(stripped.split())
+
+
+def generic_kind(subject: str | None) -> str | None:
+    """`"con cá"`, `"bông hoa"`, `"hinh con rong"` -> a kind key; `"cá koi"` -> None."""
+    if not subject:
+        return None
+    words = _plain(subject).split()
+    while words and words[0] in _FILLER_WORDS:
+        words = words[1:]
+    return GENERIC_SUBJECTS.get(" ".join(words))
+
+
+def apply_answers(spec: RingSpec, answers: list[Answer]) -> RingSpec:
+    """Picked options go straight into the spec; detailAdjustments answers are left to the model."""
+    update: dict[str, Any] = {}
+    for answer in answers:
+        if answer.field in ENUM_FIELDS or answer.field in TEXT_FIELDS:
+            update[answer.field] = answer.value
+        elif answer.field == "count":
+            update["count"] = int(answer.value)
+        elif answer.field == "openwork":
+            update["openwork"] = answer.value == "true"
+    if not update:
+        return spec
+    return RingSpec.model_validate({**spec.model_dump(), **update})
+
+
+def merge_spec(previous: RingSpec, model_spec: RingSpec) -> RingSpec:
+    """The model updates the spec; a value it leaves empty keeps the previous one (a dropped field
+    is far more likely an omission than the customer removing it)."""
+    merged = previous.model_dump()
+    for name, value in model_spec.model_dump().items():
+        if value is not None and value != []:
+            merged[name] = value
+    return RingSpec.model_validate(merged)
+
+
+def _option_ok(field: SpecField, value: str) -> bool:
+    allowed = ENUM_FIELDS.get(field)
+    if allowed is not None:
+        return value in allowed
+    if field == "count":
+        return value.isdigit() and 1 <= int(value) <= MAX_COUNT
+    if field == "openwork":
+        return value in ("true", "false")
+    return True
+
+
+def clean_questions(questions: list[Question]) -> list[Question]:
+    """At most 2 questions, one per field; options valid for their field, unique, at most 5."""
+    cleaned: list[Question] = []
+    for question in questions:
+        if any(q.field == question.field for q in cleaned):
+            continue
+        options: list[QuestionOption] = []
+        for option in question.options:
+            value = option.value.strip()
+            if _option_ok(question.field, value) and all(o.value != value for o in options):
+                options.append(QuestionOption(label=option.label.strip(), value=value))
+        cleaned.append(
+            Question(
+                field=question.field,
+                text=question.text.strip(),
+                options=options[:MAX_OPTIONS],
+                allowCustom=True,
+            )
+        )
+        if len(cleaned) == MAX_QUESTIONS:
+            break
+    return cleaned
+
+
+def fallback_question(field: SpecField, spec: RingSpec, language: Language) -> Question:
+    text = FALLBACK_QUESTION[language].get(field, FALLBACK_QUESTION[language]["subject"])
+    if field == "subjectDetail":
+        kind = generic_kind(spec.subject)
+        labels = KIND_OPTIONS[kind][language] if kind else []
+        options = [QuestionOption(label=label, value=label) for label in labels]
+    else:
+        enum_labels = ENUM_LABELS[language].get(field, {})
+        options = [QuestionOption(label=label, value=code) for code, label in enum_labels.items()]
+    return Question(
+        field=field if field in FALLBACK_QUESTION[language] else "subject",
+        text=text.format(subject=spec.subject or ""),
+        options=options,
+        allowCustom=True,
+    )
+
+
+def drop_optional_questions(questions: list[Question], spec: RingSpec) -> list[Question]:
+    """Once the required fields are known, only two questions remain allowed (decision
+    2026-12-22): the layout of two or more motifs (`pose`) and an ambiguous size wish
+    (`detailAdjustments`). Everything else uses defaults named in the summary."""
+    allowed: set[str] = {"detailAdjustments"}
+    if (spec.count or 0) >= 2 and spec.pose is None:
+        allowed.add("pose")
+    return [q for q in questions if q.field in allowed]
+
+
+def ensure_detail_question(
+    questions: list[Question], missing: list[SpecField], spec: RingSpec, language: Language
+) -> list[Question]:
+    """While the kind of a subject is missing, the kind question always comes first."""
+    if "subjectDetail" not in missing:
+        return questions
+    if any(q.field == "subjectDetail" for q in questions):
+        return sorted(questions, key=lambda q: q.field != "subjectDetail")
+    return [fallback_question("subjectDetail", spec, language), *questions][:MAX_QUESTIONS]
+
+
+def missing_fields(spec: RingSpec, model_missing: list[SpecField]) -> list[SpecField]:
+    """Required fields come from the spec. `subjectDetail` is missing while it is empty and either
+    the subject is in GENERIC_SUBJECTS (code rule) or the model judges the subject generic."""
+    detail_needed = (
+        spec.subjectDetail is None
+        and bool(spec.subject)
+        and ("subjectDetail" in model_missing or generic_kind(spec.subject) is not None)
+    )
+    order: tuple[SpecField, ...] = ("subject", "subjectDetail", *REQUIRED_FIELDS[1:])
+    return [
+        name
+        for name in order
+        if (name == "subjectDetail" and detail_needed)
+        or (name in REQUIRED_FIELDS and getattr(spec, name) is None)
+    ]
+
+
+def shape_prompt(description: str) -> str:
+    """The model's English shape description, cut to 450 characters on a word."""
+    text = " ".join(description.split())
+    if len(text) > MAX_MESHY_DESCRIPTION:
+        text = text[:MAX_MESHY_DESCRIPTION].rsplit(" ", 1)[0].rstrip(",;")
+    if not text.endswith("."):
+        text += "."
+    return text
+
+
+def meshy_prompt(description: str) -> str:
+    return f"{shape_prompt(description)} {MESHY_CONSTRAINTS}"
+
+
+def compose(
+    output: ModelOutput,
+    previous: RingSpec,
+    answers: list[Answer],
+    language: Language,
+    has_message: bool = True,
+) -> dict[str, Any]:
+    """Model output -> response fields (without latencyMs / model). `previous` is the request spec
+    with the answers already applied. A turn with only picked answers (`has_message` false) never
+    has restricted topics: the options come from us, so a topic could only be repeated from the
+    history (seen live: the notice came back on every answer turn after "màu cam")."""
+    lang: Language = output.language or language
+    spec = apply_answers(merge_spec(previous, output.spec), answers)
+    if spec.placement == "OPEN_ENDS" and spec.bandClosure != "OPEN":
+        spec = spec.model_copy(update={"bandClosure": "OPEN"})
+
+    multi = output.multiMaterial and has_message
+    topics: list[RestrictedTopic] = (
+        list(dict.fromkeys(output.restrictedTopics)) if has_message else []
+    )
+    if multi and "MATERIAL_COLOR" not in topics:
+        topics.append("MATERIAL_COLOR")
+
+    missing = missing_fields(spec, output.missingFields)
+    questions = clean_questions(output.questions)
+    if not missing:
+        questions = drop_optional_questions(questions, spec)
+    description = (output.meshyPrompt or "").strip()
+    summary = (output.summary or "").strip()
+
+    status: Status
+    if output.status == "OUT_OF_SCOPE" and not topics:
+        status, questions = "OUT_OF_SCOPE", []
+    elif missing or questions:
+        status = "NEED_INFO"
+        questions = ensure_detail_question(questions, missing, spec, lang)
+        if not questions:
+            questions = [fallback_question(missing[0], spec, lang)]
+    elif description and summary:
+        # Required fields known, no allowed question left: READY whatever the model said.
+        status = "READY"
+    else:
+        raise ring_design_invalid_output()
+
+    notice = NOTICE[lang] if topics else None
+    parts = [p for p in (notice, MULTI_MATERIAL_NOTICE[lang] if multi else None) if p]
+    if status == "READY":
+        parts.append(READY_TEXT[lang])
+    elif status == "OUT_OF_SCOPE":
+        parts.append(OUT_OF_SCOPE_TEXT[lang])
+    else:
+        parts.append("\n".join(q.text for q in questions))
+
+    ready = status == "READY"
+    return {
+        "status": status,
+        "restrictedTopics": topics,
+        "multiMaterial": multi,
+        "notice": notice,
+        "questions": [q.model_dump() for q in questions],
+        "reply": "\n\n".join(parts),
+        "spec": spec.model_dump(),
+        "missingFields": missing,
+        "summary": summary if ready else None,
+        "meshyPrompt": meshy_prompt(description) if ready else None,
+        "shapePrompt": shape_prompt(description) if ready else None,
+        "flags": output.flags.model_dump(),
+        "language": lang,
+    }
