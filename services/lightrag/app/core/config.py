@@ -67,6 +67,11 @@ class Settings:
     llm_effort: str = ""
     analyze_timeout_seconds: float = 5.0
     analyze_effort: str = ""
+    # /v1/ring-design/analyze (Claude only). Own model so LLM_MODEL stays the indexing model.
+    ring_design_model: str = "claude-haiku-5-5"
+    ring_design_effort: str = ""
+    ring_design_thinking: str = "off"
+    ring_design_timeout_seconds: float = 10.0
 
 
 def _flag(value: str | None) -> bool:
@@ -116,6 +121,28 @@ def _analyze_effort(source: Mapping[str, str], provider: str, thinking: str) -> 
     return raw
 
 
+def _ring_design(source: Mapping[str, str]) -> tuple[str, str, str, float]:
+    """RING_DESIGN_MODEL (default claude-haiku-5-5), RING_DESIGN_EFFORT (default low),
+    RING_DESIGN_THINKING (default off; claude-sonnet-5-5 / claude-opus-5-5 need `default`),
+    RING_DESIGN_TIMEOUT_SECONDS (default 10)."""
+    model = (source.get("RING_DESIGN_MODEL") or "claude-haiku-5-5").strip()
+    effort = (source.get("RING_DESIGN_EFFORT") or "low").strip().lower()
+    if effort not in LLM_EFFORTS:
+        raise ConfigError("RING_DESIGN_EFFORT must be one of " + ", ".join(LLM_EFFORTS))
+    thinking = (source.get("RING_DESIGN_THINKING") or "off").strip().lower()
+    if thinking not in LLM_THINKING_MODES:
+        raise ConfigError(
+            "RING_DESIGN_THINKING must be one of " + ", ".join(sorted(LLM_THINKING_MODES))
+        )
+    if effort in EFFORTS_REQUIRING_THINKING and thinking == "off":
+        raise ConfigError(
+            f"RING_DESIGN_EFFORT={effort} needs RING_DESIGN_THINKING=default "
+            "(thinking can be disabled only at effort high or below)."
+        )
+    timeout = _positive_float(source, "RING_DESIGN_TIMEOUT_SECONDS", 10.0)
+    return model, effort, thinking, timeout
+
+
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     source = os.environ if env is None else env
     values = {name: (source.get(name) or "").strip() for name in _REQUIRED}
@@ -163,6 +190,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
 
     analyze_effort = _analyze_effort(source, provider, thinking)
     analyze_timeout = _positive_float(source, "ANALYZE_TIMEOUT_SECONDS", 5.0)
+    ring_model, ring_effort, ring_thinking, ring_timeout = _ring_design(source)
 
     llm_base_url = (source.get("LLM_BASE_URL") or "").strip()
     embedding_base_url = (source.get("EMBEDDING_BASE_URL") or "").strip()
@@ -214,6 +242,10 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         llm_effort=effort,
         analyze_timeout_seconds=analyze_timeout,
         analyze_effort=analyze_effort,
+        ring_design_model=ring_model,
+        ring_design_effort=ring_effort,
+        ring_design_thinking=ring_thinking,
+        ring_design_timeout_seconds=ring_timeout,
     )
 
 

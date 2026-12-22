@@ -19,6 +19,7 @@ from .core.config import ConfigError, get_settings
 from .core.logging import configure_logging
 from .core.version import SERVICE_VERSION
 from .rag.engine import KnowledgeEngine, LightRagEngine
+from .ring_design.designer import RingDesigner, build_ring_designer
 
 logger = logging.getLogger("memora.lightrag.main")
 
@@ -31,6 +32,7 @@ TAGS = [
     {"name": "Health", "description": "Kiểm tra sống (không cần secret)."},
     {"name": "Documents", "description": "Index / gỡ tài liệu kiến thức đã duyệt."},
     {"name": "Consultation", "description": "Hỏi đáp tư vấn dựa trên kiến thức ACTIVE."},
+    {"name": "Ring design", "description": "Phân tích prompt hình dáng phôi nhẫn (Meshy)."},
 ]
 
 
@@ -42,8 +44,26 @@ async def _close(built: Any) -> None:
             logger.warning("analyzer close failed", extra={"ctx": {"error": type(exc).__name__}})
 
 
-def create_app(engine: KnowledgeEngine | None = None, analyzer: Analyzer | None = None) -> FastAPI:
-    """`engine` / `analyzer` let tests inject fakes; production builds the real ones on startup."""
+def create_app(
+    engine: KnowledgeEngine | None = None,
+    analyzer: Analyzer | None = None,
+    ring_designer: RingDesigner | None = None,
+) -> FastAPI:
+    """`engine` / `analyzer` / `ring_designer` let tests inject fakes; production builds the real
+    ones on startup."""
+
+    def start_ring_designer(application: FastAPI) -> Any:
+        """Never takes the service down: without a designer the route answers 503."""
+        application.state.ring_designer = ring_designer
+        if ring_designer is not None:
+            return None
+        try:
+            built = build_ring_designer(get_settings())
+        except Exception as exc:  # noqa: BLE001 - keep /health up
+            logger.error("ring designer init failed", extra={"ctx": {"error": type(exc).__name__}})
+            return None
+        application.state.ring_designer = built
+        return built
 
     def start_analyzer(application: FastAPI) -> Any:
         """Never takes the service down: without an analyzer `/v1/analyze` answers 503."""
@@ -64,12 +84,15 @@ def create_app(engine: KnowledgeEngine | None = None, analyzer: Analyzer | None 
         if engine is not None:
             application.state.engine = engine
             built_analyzer = start_analyzer(application)
+            built_designer = start_ring_designer(application)
             yield
             await _close(built_analyzer)
+            await _close(built_designer)
             return
         real = LightRagEngine(get_settings())  # fails fast on invalid configuration
         application.state.engine = real
         built_analyzer = start_analyzer(application)
+        built_designer = start_ring_designer(application)
         try:
             await real.start()
         except Exception as exc:  # noqa: BLE001 - keep /health up and report index=false
@@ -77,6 +100,7 @@ def create_app(engine: KnowledgeEngine | None = None, analyzer: Analyzer | None 
         yield
         await real.stop()
         await _close(built_analyzer)
+        await _close(built_designer)
 
     application = FastAPI(
         title="MEMORA LightRAG",

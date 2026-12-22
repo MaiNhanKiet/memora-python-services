@@ -41,6 +41,11 @@ services:
       # /v1/analyze: server-side timeout and Claude effort (empty = low with anthropic).
       ANALYZE_TIMEOUT_SECONDS: ${ANALYZE_TIMEOUT_SECONDS:-5}
       ANALYZE_EFFORT: ${ANALYZE_EFFORT:-}
+      # /v1/ring-design/analyze (Claude only): own model, effort, thinking and timeout.
+      RING_DESIGN_MODEL: ${RING_DESIGN_MODEL:-claude-haiku-5-5}
+      RING_DESIGN_EFFORT: ${RING_DESIGN_EFFORT:-low}
+      RING_DESIGN_THINKING: ${RING_DESIGN_THINKING:-off}
+      RING_DESIGN_TIMEOUT_SECONDS: ${RING_DESIGN_TIMEOUT_SECONDS:-10}
       # Embedding: OpenRouter (required with LLM_PROVIDER=anthropic).
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://openrouter.ai/api/v1}
       EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:?set EMBEDDING_API_KEY}
