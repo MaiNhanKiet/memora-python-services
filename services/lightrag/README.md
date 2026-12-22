@@ -27,6 +27,7 @@ deactivation or when a newer version supersedes it, Experience calls
 | DELETE | `/v1/documents/{docId}` | Remove a document, its chunks and graph elements. `deleted: false` if absent. |
 | POST | `/v1/query` | Answer `{question, history[<=10], productCandidates[<=10], needProfile?, language, mode}` with references. |
 | POST | `/v1/analyze` | Intent and need analysis of one message (D-AI-09); structured JSON only, no answer. |
+| POST | `/v1/ring-design/analyze` | Ring-blank shape chat turn before Meshy: questions with options, notice topics, spec, final Meshy prompt. |
 
 `/v1/*` needs header `X-Memora-Lightrag-Secret` (constant-time compare; auth is checked before
 body validation). Responses use the API Gateway envelope:
@@ -44,6 +45,8 @@ success `{statusCode, message, data}`, error `{statusCode, code, message, path, 
 | `QUERY_TIMEOUT` | 504 | Answer slower than `QUERY_TIMEOUT_SECONDS` |
 | `ANALYZE_INVALID_OUTPUT` | 502 | `/v1/analyze`: model output failed validation (one parse attempt) |
 | `ANALYZE_TIMEOUT` | 504 | `/v1/analyze` slower than `ANALYZE_TIMEOUT_SECONDS` (default 5 s; measured 1.4-3.7 s on claude-haiku-5-5) |
+| `RING_DESIGN_REFUSED` | 422 | `/v1/ring-design/analyze`: the model declined the description |
+| `RING_DESIGN_INVALID_OUTPUT` / `RING_DESIGN_TIMEOUT` | 502 / 504 | `/v1/ring-design/analyze`: invalid output / slower than `RING_DESIGN_TIMEOUT_SECONDS` (default 10 s) |
 
 Body validation errors are `400 INVALID_REQUEST` on every route (not FastAPI's default 422).
 
@@ -111,6 +114,58 @@ Settings: `ANALYZE_TIMEOUT_SECONDS` (default 5), `ANALYZE_EFFORT` (default `low`
 with `openai`). It reuses `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_THINKING`
 (`off` sends `thinking: {type: disabled}`). Structured outputs accept only a subset of JSON Schema,
 so ranges and item counts are enforced by Pydantic after parsing, not in the schema.
+
+## `POST /v1/ring-design/analyze` (ring-blank shape before Meshy)
+
+The customer describes the SHAPE of a custom ring blank in a chat; the result feeds Meshy
+text-to-3D. Stateless: the caller sends `history` and the previous `spec` every turn.
+Contract and decisions: `memora-backend/docs/plans/active/ring-design-prompt-analyzer.md`.
+
+Request: `message` (1..1000, what the customer typed) and/or `answers` (options the customer picked:
+`{field, value, label?}`, at most 4), `history` (at most 12 turns), `spec` (previous turn's spec,
+unknown keys rejected), `language` `vi|en`. One of `message` / `answers` is required. Enum answers
+(`placement`, `style`, `detailLevel`, `bandProfile`, `surface`, `bandClosure`), `count` (1..12) and
+`openwork` (`true`/`false`) are checked: a bad value is `400`.
+
+Response `data`: `status` (`NEED_INFO` | `READY` | `OUT_OF_SCOPE`), `restrictedTopics`
+(`RING_SIZE`, `MATERIAL_COLOR`, `GEMSTONE`, `ENGRAVING_TEXT`), `multiMaterial`, `notice`, `questions`
+(`{field, text, options: [{label, value}], allowCustom: true}`, at most 2), `reply` (text to show),
+`spec`, `missingFields`, `summary` and `meshyPrompt` (READY only), `flags.promptInjection`,
+`language`, `latencyMs`, `model`.
+
+Code decides, the model only reports:
+- `notice` is one fixed text (BA wording), present only when `restrictedTopics` is not empty; with
+  `multiMaterial` (one material per ring) `reply` adds a fixed second sentence.
+- `READY` needs `subject`, `placement`, `style` (and `subjectDetail` when the model says the subject
+  is generic, always for cá / hoa / rồng / chim / lá); otherwise `NEED_INFO` with a code fallback
+  question if the model gave none.
+- Once those are known, optional questions are dropped and the turn is `READY` (defaults are named
+  in `summary`). Only two questions survive: the layout of 2+ motifs (`pose`) and an ambiguous size
+  wish (`detailAdjustments`).
+- Picked answers always win over the model; a field the model leaves empty keeps the previous value;
+  `placement: OPEN_ENDS` forces `bandClosure: OPEN`.
+- `meshyPrompt` = the model's English shape description (cut to 450 characters on a word) plus the
+  fixed `Single-material monochrome metal ring, no color, no gemstones, no enamel, no text.
+  No stone settings, no prongs, no empty bezels or holes. Wearable, smooth edges, no floating
+  parts.` (stones are placed later anywhere in the studio, so the blank has no stone seats).
+  Wearability thresholds in mm are checked by the
+  workshop, not put in the prompt.
+
+Errors: `400 INVALID_REQUEST`, `401 UNAUTHORIZED`, `422 RING_DESIGN_REFUSED` (model declined; ask
+for another description), `502 RING_DESIGN_INVALID_OUTPUT` (invalid or truncated output),
+`503 LLM_UNAVAILABLE` (provider error, or `LLM_PROVIDER` is not `anthropic`), `504
+RING_DESIGN_TIMEOUT`. Message text is never logged.
+
+Settings: `RING_DESIGN_MODEL` (default `claude-haiku-5-5`), `RING_DESIGN_EFFORT` (default `low`),
+`RING_DESIGN_THINKING` (default `off`; `claude-sonnet-5-5` / `claude-opus-5-5` reject a disabled
+thinking config and need `default`), `RING_DESIGN_TIMEOUT_SECONDS` (default 10). The system prompt
+is sent with `cache_control`.
+
+Eval against the real API (costs money): `.venv/Scripts/python eval/ring_design_eval.py`
+(`--only <id prefix>`, `--repeat N`); cases in `eval/ring_design_cases.json`. Manual tests: the
+shape chat in the 3D design studio (`MEMORA/test/test-glb`, Concept step), which calls this route
+through its own server proxy and uses `shapePrompt` (the description without the fixed tail,
+since the studio adds its own material and proportion text).
 
 ### `needProfile` on `/v1/query`
 

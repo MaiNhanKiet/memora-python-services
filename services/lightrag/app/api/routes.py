@@ -18,9 +18,12 @@ from ..core.errors import (
     analyze_timeout,
     document_not_found,
     llm_unavailable,
+    ring_design_timeout,
 )
 from ..rag.engine import KnowledgeEngine
 from ..rag.extract import extract_text
+from ..ring_design.designer import RingDesigner
+from ..ring_design.models import RingDesignData, RingDesignRequest
 from ..schemas import (
     DOC_ID,
     AnalyzeData,
@@ -59,6 +62,16 @@ def get_analyzer(request: Request) -> Analyzer:
 
 
 Analysis = Annotated[Analyzer, Depends(get_analyzer)]
+
+
+def get_ring_designer(request: Request) -> RingDesigner:
+    designer: RingDesigner | None = getattr(request.app.state, "ring_designer", None)
+    if designer is None:
+        raise llm_unavailable()
+    return designer
+
+
+Designer = Annotated[RingDesigner, Depends(get_ring_designer)]
 
 
 health_router = APIRouter(tags=["Health"])
@@ -255,4 +268,77 @@ async def analyze(request: Request, body: AnalyzeRequest, analyzer: Analysis) ->
     return ok_response(request, "OK", data.model_dump())
 
 
-__all__ = ["health_router", "v1", "get_engine", "get_analyzer", "ServiceError"]
+@v1.post(
+    "/ring-design/analyze",
+    tags=["Ring design"],
+    summary="Phân tích prompt hình dáng phôi nhẫn trước khi gửi Meshy",
+    description=(
+        "Khách chỉ được mô tả hình dáng phôi nhẫn. Mỗi lượt gửi `message` (khách tự gõ) và/hoặc "
+        "`answers` (lựa chọn khách bấm), kèm `history` và `spec` của lượt trước (dịch vụ không lưu "
+        "gì). Trả `status` (NEED_INFO / READY / OUT_OF_SCOPE), câu hỏi gợi ý có lựa chọn, `spec` "
+        "đã cập nhật, và khi READY thì `summary` (tiếng Việt cho khách xác nhận) cùng "
+        "`meshyPrompt` (tiếng Anh, đã gắn ràng buộc một vật liệu). Khi tin nhắn đụng tới size "
+        "nhẫn, vật liệu/màu, đá hoặc chữ khắc thì `restrictedTopics` có giá trị và `notice` là "
+        "câu lưu ý cố định; nhiều vật liệu thì `multiMaterial` = true và `reply` có thêm câu về "
+        "một vật liệu. Nội dung tin nhắn không được ghi log. Quá `RING_DESIGN_TIMEOUT_SECONDS` "
+        "trả 504."
+    ),
+    response_model=Envelope[RingDesignData],
+    responses={
+        **COMMON_ERRORS,
+        422: err_doc(
+            422,
+            "RING_DESIGN_REFUSED",
+            "The model declined this description; ask for another one.",
+            "Model từ chối nội dung; FE nhờ khách mô tả lại.",
+        ),
+        502: err_doc(
+            502,
+            "RING_DESIGN_INVALID_OUTPUT",
+            "The model returned an invalid ring design result.",
+            "Output của model không qua kiểm tra.",
+        ),
+        504: err_doc(
+            504,
+            "RING_DESIGN_TIMEOUT",
+            "The ring design analysis took longer than 10 s.",
+            "Quá RING_DESIGN_TIMEOUT_SECONDS.",
+        ),
+    },
+)
+async def ring_design_analyze(
+    request: Request, body: RingDesignRequest, designer: Designer
+) -> JSONResponse:
+    timeout = get_settings().ring_design_timeout_seconds
+    started = time.monotonic()
+    try:
+        result = await asyncio.wait_for(designer.analyze(body), timeout=timeout)
+    except TimeoutError as exc:
+        logger.warning("ring design timed out", extra=log_ctx(request, timeoutSeconds=timeout))
+        raise ring_design_timeout(timeout) from exc
+    latency = int((time.monotonic() - started) * 1000)
+    data = RingDesignData(**result, latencyMs=latency, model=designer.model)
+    logger.info(
+        "ring design analyzed",
+        extra=log_ctx(
+            request,
+            status=data.status,
+            topics=data.restrictedTopics,
+            multiMaterial=data.multiMaterial,
+            missing=data.missingFields,
+            questions=len(data.questions),
+            promptInjection=data.flags.promptInjection,
+            latencyMs=latency,
+        ),
+    )
+    return ok_response(request, "OK", data.model_dump())
+
+
+__all__ = [
+    "health_router",
+    "v1",
+    "get_engine",
+    "get_analyzer",
+    "get_ring_designer",
+    "ServiceError",
+]

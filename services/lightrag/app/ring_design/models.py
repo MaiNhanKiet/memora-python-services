@@ -1,0 +1,198 @@
+"""Request, response and spec models of the ring-blank shape analysis.
+
+The customer may only describe the SHAPE of the ring blank. Ring size, material or colour (one
+material per ring), gemstones and engraved text are chosen in later steps; the analysis only
+reports them as `restrictedTopics` so the caller shows a fixed notice.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal, get_args
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ..schemas import ChatTurn
+
+Status = Literal["NEED_INFO", "READY", "OUT_OF_SCOPE"]
+RestrictedTopic = Literal["RING_SIZE", "MATERIAL_COLOR", "GEMSTONE", "ENGRAVING_TEXT"]
+Placement = Literal["TOP", "WRAP", "REPEAT", "OPEN_ENDS"]
+Style = Literal["REALISTIC", "STYLIZED", "MINIMAL", "GEOMETRIC", "VINTAGE"]
+DetailLevel = Literal["HIGH_RELIEF", "LOW_RELIEF", "OUTLINE"]
+BandProfile = Literal["ROUND", "FLAT", "TAPERED", "TWISTED"]
+Surface = Literal["POLISHED", "MATTE", "HAMMERED", "TEXTURED"]
+BandClosure = Literal["CLOSED", "OPEN"]
+SpecField = Literal[
+    "subject",
+    "subjectDetail",
+    "placement",
+    "style",
+    "pose",
+    "count",
+    "detailLevel",
+    "bandProfile",
+    "openwork",
+    "surface",
+    "bandClosure",
+    "detailAdjustments",
+]
+Language = Literal["vi", "en"]
+
+# Level A: without these the prompt is never sent to Meshy.
+REQUIRED_FIELDS: tuple[SpecField, ...] = ("subject", "placement", "style")
+ENUM_FIELDS: dict[str, tuple[str, ...]] = {
+    "placement": get_args(Placement),
+    "style": get_args(Style),
+    "detailLevel": get_args(DetailLevel),
+    "bandProfile": get_args(BandProfile),
+    "surface": get_args(Surface),
+    "bandClosure": get_args(BandClosure),
+}
+TEXT_FIELDS = ("subject", "subjectDetail", "pose")
+MAX_COUNT = 12
+
+ShortText = Annotated[str, Field(min_length=1, max_length=120)]
+
+
+class DetailAdjustment(BaseModel):
+    """A size change of one PART of the blank ("mặt nhẫn rộng thêm 1.5mm"), never the ring size."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    part: ShortText
+    change: ShortText
+    valueMm: float | None = Field(default=None, ge=0, le=30)
+
+
+class RingSpec(BaseModel):
+    """Shape of the ring blank collected so far. Every field is optional."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subject: ShortText | None = None
+    subjectDetail: ShortText | None = None
+    placement: Placement | None = None
+    style: Style | None = None
+    pose: ShortText | None = None
+    count: int | None = Field(default=None, ge=1, le=MAX_COUNT)
+    detailLevel: DetailLevel | None = None
+    bandProfile: BandProfile | None = None
+    openwork: bool | None = None
+    surface: Surface | None = None
+    bandClosure: BandClosure | None = None
+    detailAdjustments: list[DetailAdjustment] = Field(default_factory=list, max_length=10)
+    extraDetails: list[ShortText] = Field(default_factory=list, max_length=10)
+
+
+class Answer(BaseModel):
+    """One option the customer picked from a suggested question."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field: SpecField
+    value: str = Field(min_length=1, max_length=120)
+    label: str | None = Field(default=None, max_length=120)
+
+    @model_validator(mode="after")
+    def _value_fits_field(self) -> Answer:
+        allowed = ENUM_FIELDS.get(self.field)
+        if allowed is not None and self.value not in allowed:
+            raise ValueError(f"value for {self.field} must be one of " + ", ".join(allowed))
+        if self.field == "count" and not (
+            self.value.isdigit() and 1 <= int(self.value) <= MAX_COUNT
+        ):
+            raise ValueError(f"value for count must be an integer 1..{MAX_COUNT}")
+        if self.field == "openwork" and self.value not in ("true", "false"):
+            raise ValueError("value for openwork must be true or false")
+        return self
+
+
+class RingDesignRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {"message": "Tôi muốn nhẫn hình con cá màu cam", "language": "vi"},
+                {
+                    "answers": [{"field": "subjectDetail", "value": "cá koi", "label": "Cá koi"}],
+                    "history": [
+                        {"role": "user", "content": "Tôi muốn nhẫn hình con cá"},
+                        {"role": "assistant", "content": "Bạn muốn nhẫn là loài cá nào?"},
+                    ],
+                    "spec": {"subject": "con cá"},
+                    "language": "vi",
+                },
+            ]
+        },
+    )
+
+    message: str | None = Field(default=None, min_length=1, max_length=1000)
+    answers: list[Answer] = Field(default_factory=list, max_length=4)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=12)
+    spec: RingSpec | None = None
+    language: Language = "vi"
+
+    @model_validator(mode="after")
+    def _has_input(self) -> RingDesignRequest:
+        if self.message is None and not self.answers:
+            raise ValueError("message or answers is required")
+        return self
+
+
+class QuestionOption(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=80)
+    value: str = Field(min_length=1, max_length=120)
+
+
+class Question(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    field: SpecField
+    text: str = Field(min_length=1, max_length=300)
+    options: list[QuestionOption] = Field(default_factory=list, max_length=5)
+    allowCustom: bool = True
+
+
+class RingDesignFlags(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    promptInjection: bool
+
+
+class ModelOutput(BaseModel):
+    """What the model returns (validated again: structured outputs skip ranges and counts)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Status
+    restrictedTopics: list[RestrictedTopic] = Field(max_length=4)
+    multiMaterial: bool
+    spec: RingSpec
+    missingFields: list[SpecField] = Field(max_length=12)
+    questions: list[Question] = Field(max_length=4)
+    summary: str | None = Field(max_length=800)
+    # A longer description is still usable: compose.meshy_prompt cuts it on a word.
+    meshyPrompt: str | None = Field(max_length=2000)
+    flags: RingDesignFlags
+    language: Language
+
+
+class RingDesignData(BaseModel):
+    status: Status
+    restrictedTopics: list[RestrictedTopic]
+    multiMaterial: bool
+    notice: str | None
+    questions: list[Question]
+    reply: str
+    spec: RingSpec
+    missingFields: list[SpecField]
+    summary: str | None
+    meshyPrompt: str | None
+    # The shape description alone (meshyPrompt without the fixed constraints), for callers that
+    # build their own prompt tail (material, proportions), such as the 3D design studio.
+    shapePrompt: str | None
+    flags: RingDesignFlags
+    language: Language
+    latencyMs: int
+    model: str
