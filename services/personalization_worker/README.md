@@ -21,6 +21,8 @@ Contract (source of truth, change it there first):
 | POST | `/v1/soundwave/select-wavecode-style` | Accept one style: keep its files, delete the other styles' files. |
 | POST | `/v1/soundwave/clean` | V3: any recording to a mono 16-bit 16 kHz WAV. Bytes in, bytes out, no storage. |
 | POST | `/v1/soundwave/draw` | V3: three seconds of such a WAV to the wavecode SVG. Bytes in, bytes out, no storage. |
+| POST | `/v1/fingerprint/clean` | V3: a device image to the cleaned print (PNG, 2048 px). Keeps the finger by the local contrast of the grey image, with limits for the 256 x 288 image of the AS608 (500 dpi). Bytes in, bytes out, no storage. |
+| POST | `/v1/fingerprint/draw` | V3: a cleaned print to the SVG in its frame, enlarged until the frame is filled and the ridges can be engraved at `sizeMm`. Bytes in, bytes out, no storage. |
 | POST | `/v1/fingerprint/render-placement` | Accepted version placed on the plate (free size/rotation), cut to the engraving area: `placements/{placementId}/engraved.svg` + `engraved_alpha.png`, `visibleInkRatio`. |
 | POST | `/v1/ar/check` | AR scannability of an artwork: the AR scanner's matcher on 8 simulated photos, verdict `TOT` / `DAT` / `YEU` / `KHONG_QUET_DUOC`, optional size sweep. |
 | POST | `/v1/ar/target` | AR target of one ring item: `personalization/ar/{orderId}/{ringItemId}/target.png` + `target.json`. |

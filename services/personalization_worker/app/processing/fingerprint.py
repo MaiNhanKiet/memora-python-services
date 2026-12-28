@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -228,8 +229,14 @@ def _ink(img: np.ndarray) -> int:
     return int(cv2.countNonZero(cv2.bitwise_not(img)))
 
 
-def clean_binary_info(image: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
-    """Like clean_binary, plus cleanup info (solid/border removed ratios, borderFilterSkipped)."""
+def clean_binary_info(
+    image: np.ndarray, main_region: Callable[[np.ndarray], np.ndarray] | None = None
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Like clean_binary, plus cleanup info (solid/border removed ratios, borderFilterSkipped).
+
+    `main_region` keeps the print and drops what lies beside it, instead of
+    keep_fingerprint_main_region.
+    """
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image.copy()
     h, w = gray.shape[:2]
     if max(h, w) > MAX_SIDE:
@@ -264,10 +271,10 @@ def clean_binary_info(image: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
     }
     if cv2.countNonZero(cv2.bitwise_not(cleaned)) == 0:
         raise fingerprint_region_not_found()
-    main_region = keep_fingerprint_main_region(cleaned, ERODE_SIZE)
-    if cv2.countNonZero(cv2.bitwise_not(main_region)) == 0:
+    kept = main_region(cleaned) if main_region else keep_fingerprint_main_region(cleaned)
+    if cv2.countNonZero(cv2.bitwise_not(kept)) == 0:
         raise fingerprint_region_not_found()
-    return crop_to_fingerprint(main_region, PADDING), cleanup
+    return crop_to_fingerprint(kept, PADDING), cleanup
 
 
 def preprocess(image: np.ndarray) -> np.ndarray:
@@ -275,9 +282,13 @@ def preprocess(image: np.ndarray) -> np.ndarray:
     return fit_to_square_canvas(clean_binary(image))
 
 
-def build_base(image: np.ndarray, size: int = BASE_SIZE) -> tuple[np.ndarray, dict[str, Any]]:
+def build_base(
+    image: np.ndarray,
+    size: int = BASE_SIZE,
+    main_region: Callable[[np.ndarray], np.ndarray] | None = None,
+) -> tuple[np.ndarray, dict[str, Any]]:
     """Cleaned print on a square white canvas of `size` px, smooth edges, ridges black."""
-    cropped, cleanup = clean_binary_info(image)
+    cropped, cleanup = clean_binary_info(image, main_region)
     h, w = cropped.shape[:2]
     side = max(h, w)
     square = np.full((side, side), 255, dtype=np.uint8)

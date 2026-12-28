@@ -1,4 +1,4 @@
-"""GET /v1/fingerprint/presets, POST /v1/fingerprint/process, /render-crop and /select-version."""
+"""Fingerprint endpoints. `clean` and `draw` are the V3 ones: they store nothing."""
 
 from __future__ import annotations
 
@@ -7,8 +7,12 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from ...processing import fingerprint_design as design
-from ...processing import placement
+from ...processing import fingerprint_print, placement
 from ...schemas import (
+    CleanPrintRequest,
+    CleanPrintResponse,
+    DrawPrintRequest,
+    DrawPrintResponse,
     Envelope,
     FingerprintPresetsResponse,
     FingerprintRequest,
@@ -139,3 +143,48 @@ async def fingerprint_render_placement(
     return await run_and_respond(
         request, body, placement.render_placement, "Fingerprint placement rendered"
     )
+
+
+@router.post(
+    "/v1/fingerprint/clean",
+    summary="Làm sạch một ảnh vân tay (V3)",
+    description="Nhận ảnh BMP của máy lấy vân tay, trả PNG 2048 x 2048 vân đen nền trắng. "
+    "Không lưu gì.",
+    responses={
+        200: {"model": Envelope[CleanPrintResponse], "description": "Vân tay đã làm sạch."},
+        **error_responses(
+            "/v1/fingerprint/clean",
+            "",
+            (
+                "FINGERPRINT_REGION_NOT_FOUND",
+                "No fingerprint ridge region was found in the image.",
+            ),
+        ),
+    },
+)
+async def fingerprint_clean(request: Request, body: CleanPrintRequest) -> JSONResponse:
+    result = await run_in_threadpool(fingerprint_print.clean, body)
+    return ok_response(request, "Fingerprint cleaned", result.model_dump(mode="json"))
+
+
+@router.post(
+    "/v1/fingerprint/draw",
+    summary="Vẽ vân tay đã làm sạch trong khung (V3)",
+    description="Khung `shape` và cỡ `sizeMm` đã chốt khi đặt nhẫn, nên worker tự phóng vân tay từ "
+    "tâm (1 đến 3 lần) đến khi vân phủ ít nhất 70 % khung và nét vân đủ dày để khắc. Cùng vân tay, "
+    "cùng khung, cùng cỡ thì luôn ra cùng một SVG. Không lưu gì.",
+    responses={
+        200: {"model": Envelope[DrawPrintResponse], "description": "Bản vẽ."},
+        **error_responses(
+            "/v1/fingerprint/draw",
+            "",
+            (
+                "FRAME_COVERAGE_TOO_LOW",
+                "The frame contains 52% ridges; at least 70% is required.",
+            ),
+        ),
+    },
+)
+async def fingerprint_draw(request: Request, body: DrawPrintRequest) -> JSONResponse:
+    result = await run_in_threadpool(fingerprint_print.draw, body)
+    return ok_response(request, "Fingerprint drawn", result.model_dump(mode="json"))
