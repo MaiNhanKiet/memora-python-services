@@ -19,6 +19,8 @@ Contract (source of truth, change it there first):
 | POST | `/v1/soundwave/process` | Audio to 3 s segment, `wavecode-{style}.svg`, `wavecode-{style}_alpha.png` (requested style only), `audio_segment.wav`. |
 | POST | `/v1/soundwave/render-wavecode` | Render a WAVECODE style from 18 explicit levels; reuses existing files, adds styles. |
 | POST | `/v1/soundwave/select-wavecode-style` | Accept one style: keep its files, delete the other styles' files. |
+| POST | `/v1/soundwave/clean` | V3: any recording to a mono 16-bit 16 kHz WAV. Bytes in, bytes out, no storage. |
+| POST | `/v1/soundwave/draw` | V3: three seconds of such a WAV to the wavecode SVG. Bytes in, bytes out, no storage. |
 | POST | `/v1/fingerprint/render-placement` | Accepted version placed on the plate (free size/rotation), cut to the engraving area: `placements/{placementId}/engraved.svg` + `engraved_alpha.png`, `visibleInkRatio`. |
 | POST | `/v1/ar/check` | AR scannability of an artwork: the AR scanner's matcher on 8 simulated photos, verdict `TOT` / `DAT` / `YEU` / `KHONG_QUET_DUOC`, optional size sweep. |
 | POST | `/v1/ar/target` | AR target of one ring item: `personalization/ar/{orderId}/{ringItemId}/target.png` + `target.json`. |

@@ -154,6 +154,32 @@ class SelectResponse(BaseModel):
     deleted: list[str]
 
 
+class CleanAudioRequest(BaseModel):
+    """V3: bytes in, bytes out. The type is found from the bytes."""
+
+    audioBase64: str = Field(min_length=1)
+
+
+class CleanAudioResponse(BaseModel):
+    audioBase64: str
+    durationMs: int
+    processorVersion: str
+
+
+class DrawWaveRequest(BaseModel):
+    """V3: `audioBase64` is a canonical recording, as `clean` answers it."""
+
+    audioBase64: str = Field(min_length=1)
+    segmentStartMs: int = Field(ge=0, le=27000)
+    style: StyleCode = DEFAULT_STYLE
+
+
+class DrawWaveResponse(BaseModel):
+    svg: str
+    levels: list[int]
+    processorVersion: str
+
+
 class PresetStyle(BaseModel):
     code: StyleCode
     name: str

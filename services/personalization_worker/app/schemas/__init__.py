@@ -40,6 +40,10 @@ from .fingerprint import (
 )
 from .health import HealthData
 from .soundwave import (
+    CleanAudioRequest,
+    CleanAudioResponse,
+    DrawWaveRequest,
+    DrawWaveResponse,
     PresetsResponse,
     PresetStyle,
     RenderOutputs,
@@ -92,6 +96,10 @@ __all__ = [
     "HealthData",
     "OutputFile",
     "PngOutputFile",
+    "CleanAudioRequest",
+    "CleanAudioResponse",
+    "DrawWaveRequest",
+    "DrawWaveResponse",
     "PresetStyle",
     "PresetsResponse",
     "Quality",

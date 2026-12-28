@@ -41,6 +41,14 @@ def audio_duration_invalid(message: str) -> WorkerError:
     return WorkerError(422, "AUDIO_DURATION_INVALID", message)
 
 
+def audio_silent() -> WorkerError:
+    return WorkerError(422, "AUDIO_SILENT", "There is nothing to hear in this audio.")
+
+
+def audio_too_large(message: str) -> WorkerError:
+    return WorkerError(413, "AUDIO_TOO_LARGE", message)
+
+
 def segment_out_of_range(message: str) -> WorkerError:
     return WorkerError(422, "SEGMENT_OUT_OF_RANGE", message)
 
