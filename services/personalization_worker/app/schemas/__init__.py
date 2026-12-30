@@ -19,6 +19,10 @@ from .common import Envelope, ErrorEnvelope, OutputFile, PngOutputFile, RequestC
 from .fingerprint import (
     Artwork,
     BaseImage,
+    CleanPrintRequest,
+    CleanPrintResponse,
+    DrawPrintRequest,
+    DrawPrintResponse,
     EngraveArea,
     EngraveBoundary,
     EngraveCircle,
@@ -40,6 +44,10 @@ from .fingerprint import (
 )
 from .health import HealthData
 from .soundwave import (
+    CleanAudioRequest,
+    CleanAudioResponse,
+    DrawWaveRequest,
+    DrawWaveResponse,
     PresetsResponse,
     PresetStyle,
     RenderOutputs,
@@ -77,6 +85,10 @@ __all__ = [
     "Artwork",
     "BaseImage",
     "EraseStroke",
+    "CleanPrintRequest",
+    "CleanPrintResponse",
+    "DrawPrintRequest",
+    "DrawPrintResponse",
     "FingerprintPresetsResponse",
     "FrameShapePreset",
     "RenderCropRequest",
@@ -92,6 +104,10 @@ __all__ = [
     "HealthData",
     "OutputFile",
     "PngOutputFile",
+    "CleanAudioRequest",
+    "CleanAudioResponse",
+    "DrawWaveRequest",
+    "DrawWaveResponse",
     "PresetStyle",
     "PresetsResponse",
     "Quality",
