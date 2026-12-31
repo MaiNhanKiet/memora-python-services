@@ -166,6 +166,37 @@ class SelectVersionResponse(BaseModel):
     deleted: list[str]
 
 
+# A device image is at most 180 kB and a cleaned print a few hundred.
+MAX_PRINT_BASE64 = 4 * 1024 * 1024
+
+
+class CleanPrintRequest(BaseModel):
+    """V3: bytes in, bytes out."""
+
+    imageBase64: str = Field(min_length=1, max_length=MAX_PRINT_BASE64)
+
+
+class CleanPrintResponse(BaseModel):
+    """`imageBase64`: PNG, 2048 x 2048, ridges black on white."""
+
+    imageBase64: str
+    processorVersion: str
+
+
+class DrawPrintRequest(BaseModel):
+    """V3: `imageBase64` is a cleaned print, as `clean` answers it."""
+
+    imageBase64: str = Field(min_length=1, max_length=MAX_PRINT_BASE64)
+    shape: FrameShape = "NATURAL"
+    # Side of the drawing on the ring. Absent: the ridges are not checked against a size.
+    sizeMm: float | None = Field(default=None, gt=0, le=30)
+
+
+class DrawPrintResponse(BaseModel):
+    svg: str
+    processorVersion: str
+
+
 class FrameShapePreset(BaseModel):
     code: FrameShape
     name: str

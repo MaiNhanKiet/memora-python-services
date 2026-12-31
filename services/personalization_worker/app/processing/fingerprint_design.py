@@ -227,6 +227,28 @@ def min_engrave_size_mm(ridge_width_ratio: float) -> float:
     return max(MIN_ENGRAVE_SIZE_MM, math.ceil(MIN_RIDGE_MM / ridge_width_ratio * 10 - 1e-9) / 10)
 
 
+@dataclass(frozen=True)
+class FramedPrint:
+    canvas: np.ndarray  # n x n, ridges 0, everything else 255
+    ridge_width_ratio: float
+    coverage: float
+
+
+def frame_print(
+    img: np.ndarray, shape: str, offset_x: float, offset_y: float, zoom: float
+) -> FramedPrint | None:
+    """The part of the print that is inside the frame. None when no ridge is."""
+    n = fp.CANVAS_SIZE
+    canvas = crop_frame(img, offset_x, offset_y, zoom, n)
+    mask = shape_mask(shape, n, canvas < 128)
+    canvas[mask == 0] = 255
+    ink = canvas < 128
+    if not ink.any():
+        return None
+    width_px = ridge_width_px(ink)
+    return FramedPrint(canvas, width_px / n, frame_coverage(ink, mask, width_px))
+
+
 @dataclass
 class RenderedVersion:
     svg: bytes
@@ -250,20 +272,14 @@ def render_version(
     erased, erased_ratio = apply_erase(base, strokes)
     if enforce and erased_ratio > MAX_ERASED_RATIO:
         raise erase_area_too_large(erased_ratio)
-    n = fp.CANVAS_SIZE
-    canvas = crop_frame(erased, offset_x, offset_y, zoom, n)
-    mask = shape_mask(shape, n, canvas < 128)
-    canvas[mask == 0] = 255
-    ink = canvas < 128
-    if not ink.any():
+    framed = frame_print(erased, shape, offset_x, offset_y, zoom)
+    if framed is None:
         if enforce:
             raise frame_coverage_too_low(0.0)
         raise fingerprint_region_not_found()
-    width_px = ridge_width_px(ink)
-    coverage = frame_coverage(ink, mask, width_px)
-    if enforce and coverage < MIN_COVERAGE:
-        raise frame_coverage_too_low(coverage)
-    ratio = width_px / n
+    if enforce and framed.coverage < MIN_COVERAGE:
+        raise frame_coverage_too_low(framed.coverage)
+    canvas, ratio = framed.canvas, framed.ridge_width_ratio
     with tempfile.TemporaryDirectory(prefix="fp-") as tmp:
         svg = fp.vectorize(canvas, potrace_binary, Path(tmp))
     return RenderedVersion(
@@ -279,7 +295,7 @@ def render_version(
             "erasedRatio": round(erased_ratio, 4),
             "ridgeWidthRatio": round(ratio, 5),
             "minEngraveSizeMm": min_engrave_size_mm(ratio),
-            "coverage": round(coverage, 4),
+            "coverage": round(framed.coverage, 4),
         },
     )
 

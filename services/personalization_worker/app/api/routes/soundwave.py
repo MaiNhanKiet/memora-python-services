@@ -6,8 +6,13 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
+from ...processing import recording
 from ...processing import soundwave as pipeline
 from ...schemas import (
+    CleanAudioRequest,
+    CleanAudioResponse,
+    DrawWaveRequest,
+    DrawWaveResponse,
     Envelope,
     PresetsResponse,
     RenderResponse,
@@ -104,3 +109,37 @@ async def soundwave_select_style(
     request: Request, body: SelectWavecodeStyleRequest
 ) -> JSONResponse:
     return await run_and_respond(request, body, pipeline.select_style, "Wavecode style selected")
+
+
+@router.post(
+    "/v1/soundwave/clean",
+    summary="Làm sạch một bản ghi âm (V3)",
+    description="Nhận mọi định dạng FFmpeg đọc được, trả WAV mono 16 bit 16 kHz. Không lưu gì.",
+    responses={
+        200: {"model": Envelope[CleanAudioResponse], "description": "Bản ghi chuẩn."},
+        **error_responses(
+            "/v1/soundwave/clean", "", ("AUDIO_SILENT", "There is nothing to hear in this audio.")
+        ),
+    },
+)
+async def soundwave_clean(request: Request, body: CleanAudioRequest) -> JSONResponse:
+    result = await run_in_threadpool(recording.clean, body)
+    return ok_response(request, "Recording cleaned", result.model_dump(mode="json"))
+
+
+@router.post(
+    "/v1/soundwave/draw",
+    summary="Vẽ 3 giây của bản ghi chuẩn (V3)",
+    description="Cùng bản ghi, cùng đoạn, cùng kiểu thì luôn ra cùng một SVG. Không lưu gì.",
+    responses={
+        200: {"model": Envelope[DrawWaveResponse], "description": "Bản vẽ."},
+        **error_responses(
+            "/v1/soundwave/draw",
+            "",
+            ("SEGMENT_OUT_OF_RANGE", "Segment 7001+3000 ms exceeds the duration 10000 ms."),
+        ),
+    },
+)
+async def soundwave_draw(request: Request, body: DrawWaveRequest) -> JSONResponse:
+    result = await run_in_threadpool(recording.draw, body)
+    return ok_response(request, "Wave drawn", result.model_dump(mode="json"))
