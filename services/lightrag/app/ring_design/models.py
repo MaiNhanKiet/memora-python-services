@@ -109,8 +109,12 @@ class Answer(BaseModel):
 
 
 ImageMediaType = Literal["image/jpeg", "image/png"]
-# Claude takes at most 10 MB of base64 per image (about 7.5 MB of file).
-MAX_IMAGE_BASE64 = 10 * 1024 * 1024
+# MOTIF: the thing in it becomes the motif of the ring (and the generation's reference);
+# REFERENCE: ideas for the design only. The customer picks it (decision 2027-01-01).
+PictureRole = Literal["MOTIF", "REFERENCE"]
+MAX_IMAGES = 3
+# 5 MB of file per picture is about 6.7 MB of base64 (Claude takes up to 10 MB per image).
+MAX_IMAGE_BASE64 = 7 * 1024 * 1024
 _IMAGE_SIGNATURES: dict[str, bytes] = {
     "image/jpeg": b"\xff\xd8\xff",
     "image/png": b"\x89PNG\r\n\x1a\n",
@@ -118,10 +122,11 @@ _IMAGE_SIGNATURES: dict[str, bytes] = {
 
 
 class RingImage(BaseModel):
-    """The customer's reference picture, sent again on every turn while the talk has it."""
+    """A picture of the customer, sent again on every turn while the talk has it."""
 
     model_config = ConfigDict(extra="forbid")
 
+    role: PictureRole = "REFERENCE"
     mediaType: ImageMediaType
     data: str = Field(min_length=16, max_length=MAX_IMAGE_BASE64, description="Base64, no prefix.")
 
@@ -161,12 +166,12 @@ class RingDesignRequest(BaseModel):
     history: list[ChatTurn] = Field(default_factory=list, max_length=12)
     spec: RingSpec | None = None
     language: Language = "vi"
-    image: RingImage | None = None
+    images: list[RingImage] = Field(default_factory=list, max_length=MAX_IMAGES)
 
     @model_validator(mode="after")
     def _has_input(self) -> RingDesignRequest:
-        if self.message is None and not self.answers and self.image is None:
-            raise ValueError("message, answers or image is required")
+        if self.message is None and not self.answers and not self.images:
+            raise ValueError("message, answers or images is required")
         return self
 
 

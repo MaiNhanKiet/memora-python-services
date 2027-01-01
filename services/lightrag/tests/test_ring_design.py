@@ -635,17 +635,31 @@ def test_ring_design_config_errors(env):
 # ---------------------------------------------------------------- reference picture
 PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64).decode()
 JPEG = base64.b64encode(b"\xff\xd8\xff\xe0" + b"\x00" * 64).decode()
+ONE_PNG = [{"mediaType": "image/png", "data": PNG}]
 
 
-def test_picture_alone_is_enough_and_goes_first_to_claude(engine):
-    r, client = call(READY, {"image": {"mediaType": "image/png", "data": PNG}}, engine)
+def test_pictures_go_first_each_after_its_number_and_role(engine):
+    images = [
+        {"role": "MOTIF", "mediaType": "image/png", "data": PNG},
+        {"mediaType": "image/jpeg", "data": JPEG},
+    ]
+    r, client = call(READY, {"images": images}, engine)
     assert r.status_code == 200, r.text
     content = client.calls[0]["messages"][0]["content"]
-    assert content[0] == {
+    assert content[0] == {"type": "text", "text": "Picture 1 (MOTIF):"}
+    assert content[1] == {
         "type": "image",
         "source": {"type": "base64", "media_type": "image/png", "data": PNG},
     }
-    assert content[1]["type"] == "text" and "<picture>attached</picture>" in content[1]["text"]
+    assert content[2] == {"type": "text", "text": "Picture 2 (REFERENCE):"}  # the default role
+    assert content[3]["source"]["media_type"] == "image/jpeg"
+    assert "<pictures>\n1: MOTIF\n2: REFERENCE\n</pictures>" in content[4]["text"]
+
+
+def test_at_most_three_pictures(engine):
+    r, client = call(READY, {"images": ONE_PNG * 4}, engine)
+    assert_error(r, 400, "INVALID_REQUEST", PATH)
+    assert client.calls == []
 
 
 def test_text_only_turn_stays_plain_text(engine):
@@ -659,7 +673,7 @@ def test_picture_alone_never_carries_a_topic(engine):
         spec={"subject": "cá koi"},
         missingFields=["placement", "style"],
     )
-    r, _ = call(out, {"image": {"mediaType": "image/jpeg", "data": JPEG}}, engine)
+    r, _ = call(out, {"images": [{"mediaType": "image/jpeg", "data": JPEG}]}, engine)
     data = r.json()["data"]
     assert data["restrictedTopics"] == [] and data["notice"] is None
 
@@ -671,10 +685,11 @@ def test_picture_alone_never_carries_a_topic(engine):
         {"mediaType": "image/png", "data": JPEG},  # a jpeg called png
         {"mediaType": "image/webp", "data": PNG},
         {"mediaType": "image/png", "data": PNG, "url": "https://x"},
+        {"mediaType": "image/png", "data": PNG, "role": "ENGRAVE"},
     ],
 )
 def test_broken_picture_is_400_and_claude_is_not_called(engine, image):
-    r, client = call(READY, {"message": "x", "image": image}, engine)
+    r, client = call(READY, {"message": "x", "images": [image]}, engine)
     assert_error(r, 400, "INVALID_REQUEST", PATH)
     assert client.calls == []
 
@@ -684,15 +699,15 @@ def test_picture_turn_waits_longer(engine, monkeypatch):
     ring, client = designer(READY)
     client.delay = 0.2
     with TestClient(create_app(engine, ring_designer=ring)) as c:
-        r = c.post(PATH, json={"image": {"mediaType": "image/png", "data": PNG}}, headers=HEADERS)
+        r = c.post(PATH, json={"images": ONE_PNG}, headers=HEADERS)
     assert r.status_code == 200, r.text
 
 
 def test_picture_is_not_logged(engine, capsys):
-    r, _ = call(READY, {"image": {"mediaType": "image/png", "data": PNG}}, engine)
+    r, _ = call(READY, {"images": ONE_PNG}, engine)
     assert r.status_code == 200
     out = capsys.readouterr().out
-    assert PNG not in out and '"picture": true' in out
+    assert PNG not in out and '"pictures": 1' in out
 
 
 def test_picture_timeout_config():
@@ -703,7 +718,7 @@ def test_picture_timeout_config():
 
 def test_kind_fallback_offers_as_in_picture_with_a_picture(engine):
     out = model_output(spec={"subject": "con cá", "placement": "TOP", "style": "STYLIZED"})
-    r, _ = call(out, {"image": {"mediaType": "image/png", "data": PNG}}, engine)
+    r, _ = call(out, {"images": ONE_PNG}, engine)
     question = r.json()["data"]["questions"][0]
     assert question["field"] == "subjectDetail"
     assert question["options"][0] == {"label": "Giống trong ảnh", "value": "giống trong ảnh"}
@@ -736,10 +751,10 @@ def test_reminder_goes_in_the_text_block_of_a_picture_turn(engine):
     ring, client = designer(READY)
     client.texts = [json.dumps(NO_DESCRIPTION, ensure_ascii=False)]
     with TestClient(create_app(engine, ring_designer=ring)) as c:
-        r = c.post(PATH, json={"image": {"mediaType": "image/png", "data": PNG}}, headers=HEADERS)
+        r = c.post(PATH, json={"images": ONE_PNG}, headers=HEADERS)
     assert r.status_code == 200, r.text
     second = client.calls[1]["messages"][0]["content"]
-    assert second[0]["type"] == "image" and "<reminder>" in second[1]["text"]
+    assert second[1]["type"] == "image" and "<reminder>" in second[-1]["text"]
 
 
 def test_missing_description_twice_is_502(engine):
