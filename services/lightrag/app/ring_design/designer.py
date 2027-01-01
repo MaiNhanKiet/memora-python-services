@@ -9,7 +9,7 @@ from typing import Any, Protocol
 
 from ..core.config import Settings
 from ..core.errors import llm_unavailable, ring_design_invalid_output, ring_design_refused
-from .compose import apply_answers, compose
+from .compose import MissingDescription, apply_answers, compose
 from .models import ModelOutput, RingDesignRequest, RingSpec
 from .prompts import SYSTEM_PROMPT, build_user_content
 from .wire import OUTPUT_SCHEMA
@@ -55,7 +55,9 @@ class ClaudeRingDesigner:
             )
         self._client: Any = client
 
-    def build_params(self, request: RingDesignRequest, spec: RingSpec) -> dict[str, Any]:
+    def build_params(
+        self, request: RingDesignRequest, spec: RingSpec, remind: bool = False
+    ) -> dict[str, Any]:
         s = self._settings
         output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}}
         if s.ring_design_effort:
@@ -67,7 +69,7 @@ class ClaudeRingDesigner:
             "system": [
                 {"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}
             ],
-            "messages": [{"role": "user", "content": build_user_content(request, spec)}],
+            "messages": [{"role": "user", "content": build_user_content(request, spec, remind)}],
             "output_config": output_config,
         }
         if s.ring_design_thinking == "off":
@@ -77,7 +79,19 @@ class ClaudeRingDesigner:
     async def analyze(self, request: RingDesignRequest) -> dict[str, Any]:
         spec = apply_answers(request.spec or RingSpec(), request.answers)
         try:
-            response = await self._client.messages.create(**self.build_params(request, spec))
+            return self._compose(await self._ask(self.build_params(request, spec)), request, spec)
+        except MissingDescription:
+            logger.warning("ring design without description, asking again")
+        try:
+            output = await self._ask(self.build_params(request, spec, remind=True))
+            return self._compose(output, request, spec)
+        except MissingDescription as exc:
+            logger.warning("ring design without description twice")
+            raise ring_design_invalid_output() from exc
+
+    async def _ask(self, params: dict[str, Any]) -> ModelOutput:
+        try:
+            response = await self._client.messages.create(**params)
         except Exception as exc:  # noqa: BLE001 - provider errors surface as 503
             logger.warning("ring design failed", extra={"ctx": {"error": type(exc).__name__}})
             raise llm_unavailable() from exc
@@ -91,8 +105,12 @@ class ClaudeRingDesigner:
         text = "".join(
             block.text for block in response.content if getattr(block, "type", None) == "text"
         )
+        return parse_output(text)
+
+    @staticmethod
+    def _compose(output: ModelOutput, request: RingDesignRequest, spec: RingSpec) -> dict[str, Any]:
         return compose(
-            parse_output(text),
+            output,
             spec,
             request.answers,
             request.language,
