@@ -222,6 +222,7 @@ class ModelOutput(BaseModel):
     # A longer description is still usable: compose.meshy_prompt cuts it on a word.
     meshyPrompt: str | None = Field(max_length=2000)
     unusablePictures: list[UnusablePicture] = Field(max_length=10)
+    copyRequested: bool
     flags: RingDesignFlags
     language: Language
 
@@ -242,6 +243,9 @@ class RingDesignData(BaseModel):
     shapePrompt: str | None
     # Pictures that give nothing for the shape; `reply` already says so.
     unusablePictures: list[UnusablePicture]
+    # The customer wants the ring made like the pictures ("làm giống ảnh"); only with pictures.
+    # The caller puts its "copy the picture" action first.
+    copyRequested: bool
     flags: RingDesignFlags
     language: Language
     latencyMs: int

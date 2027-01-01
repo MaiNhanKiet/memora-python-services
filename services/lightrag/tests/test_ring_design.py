@@ -72,6 +72,7 @@ def model_output(**overrides: Any) -> dict[str, Any]:
         "summary": None,
         "meshyPrompt": None,
         "unusablePictures": [],
+        "copyRequested": False,
         "flags": {"promptInjection": False},
         "language": "vi",
         **overrides,
@@ -831,3 +832,20 @@ def test_turn_without_text_keeps_the_callers_language(engine):
     r, client = call(out, {"answers": answers, "language": "en"}, engine)
     assert r.json()["data"]["language"] == "en"
     assert "<language>English</language>" in client.calls[0]["messages"][0]["content"]
+
+
+# ---------------------------------------------------------------- "làm giống ảnh"
+def test_copy_requested_needs_a_usable_picture(engine):
+    out = model_output(copyRequested=True, spec={"subject": "x"}, missingFields=["placement"])
+    r, _ = call(out, {"message": "làm giống ảnh", "images": ONE_PNG}, engine)
+    assert r.json()["data"]["copyRequested"] is True
+    r, _ = call(out, {"message": "làm giống ảnh"}, engine)  # no picture
+    assert r.json()["data"]["copyRequested"] is False
+    only_bad = model_output(
+        copyRequested=True,
+        spec={"subject": "x"},
+        missingFields=["placement"],
+        unusablePictures=[{"picture": 1, "reason": "UNCLEAR"}],
+    )
+    r, _ = call(only_bad, {"message": "làm giống ảnh", "images": ONE_PNG}, engine)
+    assert r.json()["data"]["copyRequested"] is False

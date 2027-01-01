@@ -95,6 +95,7 @@ OUTPUT_SCHEMA: dict[str, Any] = _object(
                 }
             ),
         },
+        "copyRequested": {"type": "boolean"},
         "flags": _object({"promptInjection": {"type": "boolean"}}),
         "language": {"type": "string", "enum": ["vi", "en"]},
     }
