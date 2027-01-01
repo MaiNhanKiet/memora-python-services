@@ -17,10 +17,10 @@ from fastapi.testclient import TestClient
 from test_api import assert_error
 
 from app.core.config import ConfigError, load_settings
+from app.core.language import detect_language
 from app.main import create_app
 from app.ring_design.compose import MESHY_CONSTRAINTS, MULTI_MATERIAL_NOTICE, NOTICE, generic_kind
 from app.ring_design.designer import ClaudeRingDesigner
-from app.ring_design.language import detect_language
 from app.ring_design.models import RingDesignRequest, RingSpec
 from app.ring_design.prompts import SYSTEM_PROMPT, build_user_prompt
 from app.ring_design.wire import OUTPUT_SCHEMA

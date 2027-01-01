@@ -9,8 +9,8 @@ from typing import Any, Protocol
 
 from ..core.config import Settings
 from ..core.errors import llm_unavailable, ring_design_invalid_output, ring_design_refused
+from ..core.language import detect_language
 from .compose import MissingDescription, apply_answers, compose
-from .language import detect_language
 from .models import ModelOutput, RingDesignRequest, RingSpec
 from .prompts import SYSTEM_PROMPT, build_user_content
 from .wire import OUTPUT_SCHEMA
@@ -59,7 +59,7 @@ class ClaudeRingDesigner:
     def build_params(
         self, request: RingDesignRequest, spec: RingSpec, remind: bool = False
     ) -> dict[str, Any]:
-        language = detect_language(request.message, request.language)
+        language = detect_language(request.message, request.language) or request.language
         s = self._settings
         output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}}
         if s.ring_design_effort:
@@ -117,7 +117,7 @@ class ClaudeRingDesigner:
             output,
             spec,
             request.answers,
-            detect_language(request.message, request.language),
+            detect_language(request.message, request.language) or request.language,
             has_message=request.message is not None,
             picture_count=len(request.images),
         )

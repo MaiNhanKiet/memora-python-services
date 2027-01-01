@@ -20,6 +20,7 @@ from ..core.errors import (
     llm_unavailable,
     ring_design_timeout,
 )
+from ..core.language import detect_language
 from ..rag.engine import KnowledgeEngine
 from ..rag.extract import extract_text
 from ..ring_design.designer import RingDesigner
@@ -201,7 +202,9 @@ async def delete_document(request: Request, docId: DocId, engine: Engine) -> JSO
     },
 )
 async def query(request: Request, body: QueryRequest, engine: Engine) -> JSONResponse:
-    result = await engine.query(body)
+    # The answer follows the question's language; the request's when the question does not tell.
+    language = detect_language(body.question, body.language) or body.language
+    result = await engine.query(body.model_copy(update={"language": language}))
     logger.info(
         "query answered",
         extra=log_ctx(
@@ -247,13 +250,19 @@ async def query(request: Request, body: QueryRequest, engine: Engine) -> JSONRes
 async def analyze(request: Request, body: AnalyzeRequest, analyzer: Analysis) -> JSONResponse:
     timeout = get_settings().analyze_timeout_seconds
     started = time.monotonic()
+    # Decided from the message; the request's hint, else the model, only when it does not tell.
+    decided = detect_language(body.message, None)
+    hinted = body.model_copy(update={"language": decided or body.language})
     try:
-        result = await asyncio.wait_for(analyzer.analyze(body), timeout=timeout)
+        result = await asyncio.wait_for(analyzer.analyze(hinted), timeout=timeout)
     except TimeoutError as exc:
         logger.warning("analysis timed out", extra=log_ctx(request, timeoutSeconds=timeout))
         raise analyze_timeout(timeout) from exc
     latency = int((time.monotonic() - started) * 1000)
-    data = AnalyzeData(**result.model_dump(), latencyMs=latency, model=analyzer.model)
+    language = decided or body.language or result.language
+    data = AnalyzeData(
+        **{**result.model_dump(), "language": language}, latencyMs=latency, model=analyzer.model
+    )
     logger.info(
         "message analyzed",
         extra=log_ctx(

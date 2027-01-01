@@ -29,6 +29,12 @@ deactivation or when a newer version supersedes it, Experience calls
 | POST | `/v1/analyze` | Intent and need analysis of one message (D-AI-09); structured JSON only, no answer. |
 | POST | `/v1/ring-design/analyze` | Ring-blank shape chat turn before Meshy: questions with options, notice topics, spec, final Meshy prompt. |
 
+Language of the customer's text (`/v1/query`, `/v1/analyze`, `/v1/ring-design/analyze`) is decided
+in code from the text itself (`app/core/language.py`: a Vietnamese letter means `vi`, otherwise
+common vi/en words are counted). The request `language` is used only when the text does not tell
+(then, on `/v1/analyze` without one, the model's). `/v1/query` returns the `language` it answered
+in, `/v1/analyze` the decided `language`.
+
 `/v1/*` needs header `X-Memora-Lightrag-Secret` (constant-time compare; auth is checked before
 body validation). Responses use the API Gateway envelope:
 success `{statusCode, message, data}`, error `{statusCode, code, message, path, timestamp}`.

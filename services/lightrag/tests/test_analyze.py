@@ -548,3 +548,21 @@ def test_claude_omitted_catalog_list_does_not_constrain():
     result = parse_result(text, AnalyzeRequest(message="nhẫn bạc tối giản", catalog=catalog))
     assert result.slots.style == ["minimal"] and result.slots.material == ["silver"]
     assert "minimal" not in result.unmatched
+
+
+# ------------------------------------------------------------------ language decided in code
+def test_analyze_language_comes_from_the_message(api, analyzer):
+    # The caller says vi and the model says vi, but the message is English.
+    body = {"message": "I want a gold wedding ring please", "language": "vi"}
+    r = api.post("/v1/analyze", json=body, headers=HEADERS)
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["language"] == "en"
+    assert analyzer.requests[-1].language == "en"  # the model gets the decided language
+
+
+def test_analyze_unclear_message_keeps_the_hint_then_the_model(api, analyzer):
+    r = api.post("/v1/analyze", json={"message": "BAR_001_SW", "language": "en"}, headers=HEADERS)
+    assert r.json()["data"]["language"] == "en"
+    r = api.post("/v1/analyze", json={"message": "BAR_001_SW"}, headers=HEADERS)
+    assert r.json()["data"]["language"] == "vi"  # FakeAnalyzer answers vi
+    assert analyzer.requests[-1].language is None

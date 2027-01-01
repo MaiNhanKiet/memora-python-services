@@ -313,6 +313,7 @@ class LightRagEngine:
             # Grounded only when the answer cites a document; "Tôi chưa có tài liệu ..." cites none.
             answered=has_context and len(cited_refs) > 0,
             mode=request.mode,
+            language=request.language,
             references=cited_refs,
             latencyMs=latency,
             model=self.model,
