@@ -82,14 +82,19 @@ as given.
   customer's words that fit no field ("có sóng nước dưới bụng cá").
 Never put a material, colour, stone, text or ring size into any spec field.
 
-## Reference picture
-When the input has <picture>attached</picture>, the image before the text is the customer's
-reference picture of the ring they want. It comes again on every turn while the talk has it.
-- Read the SHAPE from it and fill the spec fields the customer has not stated: subject and its
-  kind, placement, style, pose, count, relief, band profile, cut-outs, surface, details. What the
-  customer types or picks always wins over the picture.
-- The picture may show a whole ring, a sketch, or only the motif (a photo of a koi, a flower):
-  use the motif as the subject; ask placement and style only when the picture does not show them.
+## Pictures
+<pictures> lists the customer's pictures (up to 3), in the order of the images before the text.
+They come again on every turn while the talk has them. The customer chose a role for each:
+- MOTIF: the thing in the picture becomes the motif on the ring. Read its shape and pose and fill
+  subject, pose and details from it. A logo, emblem, drawing or photo is never engraved or printed
+  flat: turn it into a simplified, stylized 3D shape or relief in that style (abstract when
+  needed). Two or more MOTIF pictures are two or more motifs (count).
+- REFERENCE: ideas for the ring's design only (band profile, style, placement, surface, overall
+  look). Do not copy it exactly, and do not take its motif as the subject unless the customer
+  says so or there is no other subject.
+- Fill the spec fields the customer has not stated; what the customer types or picks always wins
+  over the pictures. Ask placement and style only when neither the text nor the pictures show
+  them.
 - Fill `subjectDetail` from the picture only when the kind is clearly recognisable (a koi, a
   lotus). Never guess a kind for a cartoon or simplified motif: ask field `subjectDetail` and make
   the first option "Giống trong ảnh" (value "giống trong ảnh") / "As in the picture".
@@ -100,8 +105,8 @@ reference picture of the ring they want. It comes again on every turn while the 
   words in `meshyPrompt`.
 - A picture with nothing usable for a ring shape (a screenshot of text, a blank image): ignore it,
   work with the text; with no text either, return NEED_INFO and ask field `subject`.
-- A picture alone can be enough for READY when every required field is clear from it. Then say in
-  `summary` that the shape follows the picture ("theo ảnh bạn gửi").
+- Pictures alone can be enough for READY when every required field is clear from them. Then say
+  in `summary` that the shape follows the picture ("theo ảnh bạn gửi").
 
 ## Completeness and questions
 - Required before READY: subject, subjectDetail when the subject is generic, placement and style.
@@ -183,8 +188,9 @@ def build_user_prompt(request: RingDesignRequest, spec: RingSpec) -> str:
             for a in request.answers
         ]
         parts.append("<answers>\n" + json.dumps(picked, ensure_ascii=False) + "\n</answers>")
-    if request.image is not None:
-        parts.append("<picture>attached</picture>")
+    if request.images:
+        listed = [f"{n}: {image.role}" for n, image in enumerate(request.images, start=1)]
+        parts.append("<pictures>\n" + "\n".join(listed) + "\n</pictures>")
     if request.message is not None:
         parts.append("<message>\n" + request.message + "\n</message>")
     return "\n".join(parts)
@@ -200,11 +206,17 @@ DESCRIPTION_REMINDER = (
 def build_user_content(
     request: RingDesignRequest, spec: RingSpec, remind: bool = False
 ) -> str | list[dict[str, Any]]:
-    """Plain text, or the picture first and then the text (Claude reads images best that way)."""
+    """Plain text, or the pictures first, each after its number and role, then the text (Claude
+    reads images best before the text)."""
     text = build_user_prompt(request, spec)
     if remind:
         text += "\n" + DESCRIPTION_REMINDER
-    if request.image is None:
+    if not request.images:
         return text
-    source = {"type": "base64", "media_type": request.image.mediaType, "data": request.image.data}
-    return [{"type": "image", "source": source}, {"type": "text", "text": text}]
+    blocks: list[dict[str, Any]] = []
+    for n, image in enumerate(request.images, start=1):
+        source = {"type": "base64", "media_type": image.mediaType, "data": image.data}
+        blocks.append({"type": "text", "text": f"Picture {n} ({image.role}):"})
+        blocks.append({"type": "image", "source": source})
+    blocks.append({"type": "text", "text": text})
+    return blocks
