@@ -190,10 +190,20 @@ class DrawPrintRequest(BaseModel):
     shape: FrameShape = "NATURAL"
     # Side of the drawing on the ring. Absent: the ridges are not checked against a size.
     sizeMm: float | None = Field(default=None, gt=0, le=30)
+    # The print inside the frame, clockwise around its middle. The frame does not turn.
+    turnDeg: float = Field(default=0, ge=-180, le=180)
+    # Absent: the smallest one that fits, which shows the most of the print.
+    zoom: float | None = Field(default=None, ge=1, le=3)
 
 
 class DrawPrintResponse(BaseModel):
+    """`zoom`: what was drawn. `minZoom`, `maxZoom`: what fits this frame, size and turn."""
+
     svg: str
+    turnDeg: float
+    zoom: float
+    minZoom: float
+    maxZoom: float
     processorVersion: str
 
 
