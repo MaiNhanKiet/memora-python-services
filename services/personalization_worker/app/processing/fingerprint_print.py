@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import binascii
 import tempfile
+from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 import cv2
@@ -23,7 +25,7 @@ from . import fingerprint as fp
 from .fingerprint_design import MIN_COVERAGE, MIN_RIDGE_MM, FramedPrint, frame_print
 
 # 1.0, 1.1 ... 3.0: from the whole print to its middle.
-ZOOMS = tuple(1 + step / 10 for step in range(21))
+ZOOMS = tuple(round(1 + step / 10, 1) for step in range(21))
 # About two ridges of a 500 dpi sensor, which has one every 7 to 12 px.
 CONTRAST_WINDOW_PX = 17
 # Of the clearest part of the print. A dry side of a finger is weaker.
@@ -94,36 +96,79 @@ def clean(req: CleanPrintRequest) -> CleanPrintResponse:
     )
 
 
-def fit_frame(base: np.ndarray, shape: str, size_mm: float | None) -> FramedPrint:
+def turn_print(base: np.ndarray, turn_deg: float) -> np.ndarray:
+    """Clockwise around the middle, in the same size. Still only ridges and background."""
+    if turn_deg % 360 == 0:
+        return base
+    middle = (fp.BASE_SIZE - 1) / 2
+    matrix = cv2.getRotationMatrix2D((middle, middle), -turn_deg, 1)
+    turned = cv2.warpAffine(base, matrix, base.shape[::-1], flags=cv2.INTER_LINEAR, borderValue=255)
+    return np.where(turned < 128, 0, 255).astype(np.uint8)
+
+
+@dataclass(frozen=True)
+class FittedPrint:
+    framed: FramedPrint
+    zoom: float
+    min_zoom: float
+    max_zoom: float
+
+
+def fit_frame(
+    base: np.ndarray, shape: str, size_mm: float | None, zoom: float | None = None
+) -> FittedPrint:
     """As much of the print as fills the frame with ridges the laser can still engrave.
 
     The frame and the size are fixed when the ring is ordered, before there is a print. So the print
-    is enlarged from its middle until both hold.
+    is enlarged from its middle until both hold. A `zoom` that is asked for moves to the nearest one
+    that fits, so a turn never makes it fail.
     """
     best_coverage = 0.0
     widest = 0.0
-    for zoom in ZOOMS:
-        framed = frame_print(base, shape, 0.0, 0.0, zoom)
+
+    @cache
+    def fitting(step: float) -> FramedPrint | None:
+        nonlocal best_coverage, widest
+        framed = frame_print(base, shape, 0.0, 0.0, step)
         if framed is None:
-            continue
+            return None
         best_coverage = max(best_coverage, framed.coverage)
         if framed.coverage < MIN_COVERAGE:
-            continue
-        if size_mm is None or framed.ridge_width_ratio * size_mm >= MIN_RIDGE_MM:
-            return framed
+            return None
         widest = max(widest, framed.ridge_width_ratio)
-    if size_mm is None or widest == 0:
-        raise frame_coverage_too_low(best_coverage)
-    raise placement_too_small(size_mm, round(MIN_RIDGE_MM / widest, 2))
+        fits = size_mm is None or framed.ridge_width_ratio * size_mm >= MIN_RIDGE_MM
+        return framed if fits else None
+
+    # A step takes a tenth of a second: only those that are needed are drawn.
+    smallest = next((step for step in ZOOMS if fitting(step)), None)
+    if smallest is None:
+        if size_mm is None or widest == 0:
+            raise frame_coverage_too_low(best_coverage)
+        raise placement_too_small(size_mm, round(MIN_RIDGE_MM / widest, 2))
+    largest = next(step for step in reversed(ZOOMS) if fitting(step))
+    wanted = smallest if zoom is None else min(max(zoom, smallest), largest)
+    chosen = next(
+        step for step in sorted(ZOOMS, key=lambda step: abs(step - wanted)) if fitting(step)
+    )
+    framed = fitting(chosen)
+    assert framed is not None
+    return FittedPrint(framed, chosen, smallest, largest)
 
 
 def draw(req: DrawPrintRequest) -> DrawPrintResponse:
-    base = _read_cleaned(_decode_base64(req.imageBase64))
-    framed = fit_frame(base, req.shape, req.sizeMm)
+    base = turn_print(_read_cleaned(_decode_base64(req.imageBase64)), req.turnDeg)
+    fitted = fit_frame(base, req.shape, req.sizeMm, req.zoom)
     with tempfile.TemporaryDirectory(prefix="fp-draw-") as tmp:
-        svg = fp.vectorize(framed.canvas, get_settings().potrace_binary, Path(tmp))
+        svg = fp.vectorize(fitted.framed.canvas, get_settings().potrace_binary, Path(tmp))
     if req.sizeMm is not None:
         # The drawing carries its own size, as the text and the sound wave do.
         size = f'width="{req.sizeMm:g}mm" height="{req.sizeMm:g}mm"'
         svg = svg.replace("<svg ", f"<svg {size} ", 1)
-    return DrawPrintResponse(svg=svg, processorVersion=PROCESSOR_VERSION)
+    return DrawPrintResponse(
+        svg=svg,
+        turnDeg=req.turnDeg,
+        zoom=fitted.zoom,
+        minZoom=fitted.min_zoom,
+        maxZoom=fitted.max_zoom,
+        processorVersion=PROCESSOR_VERSION,
+    )

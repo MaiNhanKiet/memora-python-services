@@ -138,11 +138,53 @@ def test_a_small_drawing_shows_less_of_the_print(client, auth, cleaned):
     from app.processing.fingerprint_print import fit_frame
 
     base = cv2.imdecode(np.frombuffer(base64.b64decode(cleaned), np.uint8), cv2.IMREAD_GRAYSCALE)
-    large, small = fit_frame(base, "CIRCLE", 8), fit_frame(base, "CIRCLE", 2.5)
+    large, small = (fit_frame(base, "CIRCLE", size).framed for size in (8, 2.5))
     assert small.ridge_width_ratio > large.ridge_width_ratio
     for framed, size in ((large, 8), (small, 2.5)):
         assert framed.coverage >= MIN_COVERAGE
         assert framed.ridge_width_ratio * size >= MIN_RIDGE_MM
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_turn_and_a_zoom_always_fit_the_frame(cleaned, shape):
+    from app.processing.fingerprint_design import MIN_COVERAGE, MIN_RIDGE_MM
+    from app.processing.fingerprint_print import fit_frame, turn_print
+
+    base = cv2.imdecode(np.frombuffer(base64.b64decode(cleaned), np.uint8), cv2.IMREAD_GRAYSCALE)
+    for turn, zoom in ((0, 1.0), (-35, 1.0), (90, 2.0), (180, 3.0)):
+        fitted = fit_frame(turn_print(base, turn), shape, 4.3, zoom)
+        assert fitted.min_zoom <= fitted.zoom <= fitted.max_zoom
+        assert fitted.zoom == max(zoom, fitted.min_zoom) or fitted.zoom == fitted.max_zoom
+        assert fitted.framed.coverage >= MIN_COVERAGE
+        assert fitted.framed.ridge_width_ratio * 4.3 >= MIN_RIDGE_MM
+
+
+def test_a_print_turns_clockwise():
+    from app.processing.fingerprint_print import turn_print
+
+    base = np.full((2048, 2048), 255, np.uint8)
+    base[:300, 900:1100] = 0
+    turned = turn_print(base, 90)
+    assert (turned[900:1100, -300:] == 0).mean() > 0.95
+    assert (turned[:300, 900:1100] == 0).mean() < 0.05
+    assert set(np.unique(turn_print(base, 20))) == {0, 255}
+    assert turn_print(base, 0) is base
+
+
+@needs_potrace
+def test_draw_says_what_it_drew(client, auth, cleaned):
+    plain = draw(client, auth, cleaned, shape="HEART", sizeMm=6).json()["data"]
+    assert (plain["turnDeg"], plain["zoom"]) == (0, plain["minZoom"])
+    same = draw(client, auth, cleaned, shape="HEART", sizeMm=6, turnDeg=0, zoom=plain["zoom"])
+    assert same.json()["data"] == plain
+    turned = draw(client, auth, cleaned, shape="HEART", sizeMm=6, turnDeg=25, zoom=2).json()["data"]
+    assert (turned["turnDeg"], turned["zoom"]) == (25, 2)
+    assert turned["svg"] != plain["svg"] and 'width="6mm"' in turned["svg"]
+
+
+@pytest.mark.parametrize("over", [{"turnDeg": 181}, {"zoom": 0.9}, {"zoom": 3.1}])
+def test_draw_refuses_a_turn_or_zoom_out_of_range(client, auth, cleaned, over):
+    refused(draw(client, auth, cleaned, **over), 400, "INVALID_REQUEST")
 
 
 def test_draw_refusals(client, auth, cleaned):
