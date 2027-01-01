@@ -168,9 +168,11 @@ Code decides, the model only reports:
   shape whatever its role (text or a document, too blurred, no object) is listed in
   `unusablePictures` (`{picture, reason: TEXT_OR_DOCUMENT|UNCLEAR|NO_SHAPE}`), never used, and
   `reply` gets a fixed sentence saying so; the caller keeps the picture and marks it.
-- `copyRequested` is true when the customer asks for the ring to be made like the pictures ("làm
-  giống ảnh", "y chang"…), kept while later turns only tweak it; false without a usable picture.
-  The caller then puts its "copy the picture" action first.
+- `copyRequested` is decided in code (`ring_design/copy_wish.py`): true when the message has a
+  copy phrase ("giống", "y chang", "như ảnh", "copy", "like this", "exactly"…, with or without
+  diacritics); when only an earlier message had one, the model says whether it was taken back;
+  never for a picture alone; false without a usable picture. The caller then puts its "copy the
+  picture" action first.
 - The language is decided in code (`ring_design/language.py`, like `guessLanguage` of the
   Experience consultation): a Vietnamese letter means `vi`; otherwise common vi/en words are
   counted; no clear winner, or a turn without text (chips, pictures), keeps the request
