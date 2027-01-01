@@ -70,6 +70,7 @@ def model_output(**overrides: Any) -> dict[str, Any]:
         "questions": [],
         "summary": None,
         "meshyPrompt": None,
+        "unusablePictures": [],
         "flags": {"promptInjection": False},
         "language": "vi",
         **overrides,
@@ -761,3 +762,32 @@ def test_missing_description_twice_is_502(engine):
     r, client = call(NO_DESCRIPTION, {"message": "x"}, engine)
     assert_error(r, 502, "RING_DESIGN_INVALID_OUTPUT", PATH)
     assert len(client.calls) == 2
+
+
+# ---------------------------------------------------------------- pictures that give nothing
+def test_unusable_picture_gets_the_fixed_sentence_and_is_listed(engine):
+    out = model_output(
+        spec={"subject": "cá koi"},
+        missingFields=["placement", "style"],
+        unusablePictures=[
+            {"picture": 2, "reason": "TEXT_OR_DOCUMENT"},
+            {"picture": 2, "reason": "UNCLEAR"},  # twice: the first one counts
+            {"picture": 5, "reason": "NO_SHAPE"},  # was never sent
+        ],
+    )
+    images = [{"role": "MOTIF", "mediaType": "image/png", "data": PNG}] * 2
+    r, _ = call(out, {"message": "nhẫn cá koi", "images": images}, engine)
+    data = r.json()["data"]
+    assert data["unusablePictures"] == [{"picture": 2, "reason": "TEXT_OR_DOCUMENT"}]
+    assert data["reply"].startswith(
+        "Ảnh 2 không dùng được để tạo hình dáng nhẫn (ảnh chủ yếu là chữ hoặc giấy tờ), "
+        "mình bỏ qua ảnh này."
+    )
+
+
+def test_text_turn_has_no_unusable_pictures(engine):
+    out = model_output(
+        unusablePictures=[{"picture": 1, "reason": "NO_SHAPE"}], spec={"subject": "x"}
+    )
+    r, _ = call(out, {"message": "nhẫn"}, engine)
+    assert r.json()["data"]["unusablePictures"] == []

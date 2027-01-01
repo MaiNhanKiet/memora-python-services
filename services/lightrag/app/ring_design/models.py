@@ -112,6 +112,8 @@ ImageMediaType = Literal["image/jpeg", "image/png"]
 # MOTIF: the thing in it becomes the motif of the ring (and the generation's reference);
 # REFERENCE: ideas for the design only. The customer picks it (decision 2027-01-01).
 PictureRole = Literal["MOTIF", "REFERENCE"]
+# Why a picture gives nothing for the shape; the caller keeps it and marks it (decision 2027-01-01).
+UnusableReason = Literal["TEXT_OR_DOCUMENT", "UNCLEAR", "NO_SHAPE"]
 MAX_IMAGES = 3
 # 5 MB of file per picture is about 6.7 MB of base64 (Claude takes up to 10 MB per image).
 MAX_IMAGE_BASE64 = 7 * 1024 * 1024
@@ -191,6 +193,13 @@ class Question(BaseModel):
     allowCustom: bool = True
 
 
+class UnusablePicture(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    picture: int = Field(ge=1, le=10, description="1-based, in the order of `images`.")
+    reason: UnusableReason
+
+
 class RingDesignFlags(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -211,6 +220,7 @@ class ModelOutput(BaseModel):
     summary: str | None = Field(max_length=800)
     # A longer description is still usable: compose.meshy_prompt cuts it on a word.
     meshyPrompt: str | None = Field(max_length=2000)
+    unusablePictures: list[UnusablePicture] = Field(max_length=10)
     flags: RingDesignFlags
     language: Language
 
@@ -229,6 +239,8 @@ class RingDesignData(BaseModel):
     # The shape description alone (meshyPrompt without the fixed constraints), for callers that
     # build their own prompt tail (material, proportions), such as the 3D design studio.
     shapePrompt: str | None
+    # Pictures that give nothing for the shape; `reply` already says so.
+    unusablePictures: list[UnusablePicture]
     flags: RingDesignFlags
     language: Language
     latencyMs: int

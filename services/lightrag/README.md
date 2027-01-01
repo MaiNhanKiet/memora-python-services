@@ -156,7 +156,10 @@ Code decides, the model only reports:
   thing in it becomes the motif (a logo or photo is turned into a stylized 3D shape, never engraved
   flat). REFERENCE (default): ideas for the design only. The model ignores colours, materials,
   stones and text in them; a picture never carries a restricted topic. Pictures alone are a valid
-  turn. Recognisable characters and logos are not blocked.
+  turn. Recognisable characters and logos are not blocked. A picture that gives nothing for the
+  shape whatever its role (text or a document, too blurred, no object) is listed in
+  `unusablePictures` (`{picture, reason: TEXT_OR_DOCUMENT|UNCLEAR|NO_SHAPE}`), never used, and
+  `reply` gets a fixed sentence saying so; the caller keeps the picture and marks it.
 
 Errors: `400 INVALID_REQUEST`, `401 UNAUTHORIZED`, `422 RING_DESIGN_REFUSED` (model declined; ask
 for another description), `502 RING_DESIGN_INVALID_OUTPUT` (invalid or truncated output, or
