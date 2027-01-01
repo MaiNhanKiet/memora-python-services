@@ -157,7 +157,9 @@ Code decides, the model only reports:
   is a valid turn. Recognisable characters and logos are not blocked.
 
 Errors: `400 INVALID_REQUEST`, `401 UNAUTHORIZED`, `422 RING_DESIGN_REFUSED` (model declined; ask
-for another description), `502 RING_DESIGN_INVALID_OUTPUT` (invalid or truncated output),
+for another description), `502 RING_DESIGN_INVALID_OUTPUT` (invalid or truncated output, or
+no `summary` / `meshyPrompt` twice: when every required field is known and no question is left but
+the description is missing, Claude is asked once more with a reminder),
 `503 LLM_UNAVAILABLE` (provider error, or `LLM_PROVIDER` is not `anthropic`), `504
 RING_DESIGN_TIMEOUT`. Message text and pictures are never logged (only `picture: true`).
 
