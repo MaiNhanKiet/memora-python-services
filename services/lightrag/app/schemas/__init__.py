@@ -373,6 +373,8 @@ class SuggestedFilters(BaseModel):
 
 class QueryData(BaseModel):
     answer: str
+    # The language of the answer: decided from the question, else the request's (app/core/language).
+    language: Literal["vi", "en"] = "vi"
     answered: bool
     mode: str
     references: list[Reference]

@@ -214,3 +214,21 @@ def test_docs_toggle(client, monkeypatch):
     monkeypatch.setenv("LIGHTRAG_DOCS_ENABLED", "false")
     config.get_settings.cache_clear()
     assert client.get("/docs").status_code == 404
+
+
+# ------------------------------------------------------------------ language of the answer
+def test_query_answers_in_the_language_of_the_question(client, engine):
+    body = {"question": "How much is a silver couple ring?", "language": "vi"}
+    r = client.post("/v1/query", json=body, headers=HEADERS)
+    assert r.status_code == 200, r.text
+    assert engine.queries[-1].language == "en"
+
+
+def test_query_keeps_the_request_language_when_the_question_does_not_tell(client, engine):
+    r = client.post(
+        "/v1/query", json={"question": "BAR_001_SW?", "language": "en"}, headers=HEADERS
+    )
+    assert r.status_code == 200, r.text
+    assert engine.queries[-1].language == "en"
+    r = client.post("/v1/query", json={"question": "nhẫn bạc giá bao nhiêu"}, headers=HEADERS)
+    assert engine.queries[-1].language == "vi"
