@@ -20,10 +20,12 @@ from app.core.config import ConfigError, load_settings
 from app.core.language import detect_language
 from app.main import create_app
 from app.ring_design.compose import MESHY_CONSTRAINTS, MULTI_MATERIAL_NOTICE, NOTICE, generic_kind
+from app.ring_design.copy_wish import copy_wish
 from app.ring_design.designer import ClaudeRingDesigner
 from app.ring_design.models import RingDesignRequest, RingSpec
 from app.ring_design.prompts import SYSTEM_PROMPT, build_user_prompt
 from app.ring_design.wire import OUTPUT_SCHEMA
+from app.schemas import ChatTurn
 
 PATH = "/v1/ring-design/analyze"
 ANTHROPIC_ENV = {
@@ -848,4 +850,27 @@ def test_copy_requested_needs_a_usable_picture(engine):
         unusablePictures=[{"picture": 1, "reason": "UNCLEAR"}],
     )
     r, _ = call(only_bad, {"message": "làm giống ảnh", "images": ONE_PNG}, engine)
+    assert r.json()["data"]["copyRequested"] is False
+
+
+@pytest.mark.parametrize(
+    ("message", "history", "model_says", "expected"),
+    [
+        ("Làm nhẫn giống ảnh", [], False, True),
+        ("lam y chang mau nay", [], False, True),  # no diacritics
+        ("make it exactly like this ring", [], False, True),
+        (None, [], True, False),  # a picture alone is never a copy wish
+        ("nhẫn hoa sen theo kiểu bản này", [], True, False),
+        ("bản rộng hơn chút", [{"role": "user", "content": "làm giống ảnh"}], True, True),
+        ("đổi sang cá koi", [{"role": "user", "content": "làm giống ảnh"}], False, False),
+    ],
+)
+def test_copy_wish_is_decided_in_code(message, history, model_says, expected):
+    turns = [ChatTurn.model_validate(t) for t in history]
+    assert copy_wish(message, turns, model_says) is expected
+
+
+def test_picture_alone_is_not_a_copy_wish_even_if_the_model_says_so(engine):
+    out = model_output(copyRequested=True, spec={"subject": "x"}, missingFields=["placement"])
+    r, _ = call(out, {"images": ONE_PNG}, engine)
     assert r.json()["data"]["copyRequested"] is False

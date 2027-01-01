@@ -11,6 +11,7 @@ from ..core.config import Settings
 from ..core.errors import llm_unavailable, ring_design_invalid_output, ring_design_refused
 from ..core.language import detect_language
 from .compose import MissingDescription, apply_answers, compose
+from .copy_wish import copy_wish
 from .models import ModelOutput, RingDesignRequest, RingSpec
 from .prompts import SYSTEM_PROMPT, build_user_content
 from .wire import OUTPUT_SCHEMA
@@ -120,6 +121,7 @@ class ClaudeRingDesigner:
             detect_language(request.message, request.language) or request.language,
             has_message=request.message is not None,
             picture_count=len(request.images),
+            copy_requested=copy_wish(request.message, request.history, output.copyRequested),
         )
 
     async def aclose(self) -> None:

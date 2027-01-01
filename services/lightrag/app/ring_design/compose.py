@@ -359,6 +359,7 @@ def compose(
     language: Language,
     has_message: bool = True,
     picture_count: int = 0,
+    copy_requested: bool | None = None,
 ) -> dict[str, Any]:
     """Model output -> response fields (without latencyMs / model). `previous` is the request spec
     with the answers already applied. A turn with only picked answers (`has_message` false) never
@@ -426,7 +427,9 @@ def compose(
         "meshyPrompt": meshy_prompt(description) if ready else None,
         "shapePrompt": shape_prompt(description) if ready else None,
         "unusablePictures": [u.model_dump() for u in unusable],
-        "copyRequested": output.copyRequested and picture_count > len(unusable),
+        # `copy_requested` is decided in code (copy_wish); the model's word is only the fallback.
+        "copyRequested": (output.copyRequested if copy_requested is None else copy_requested)
+        and picture_count > len(unusable),
         "flags": output.flags.model_dump(),
         "language": lang,
     }
