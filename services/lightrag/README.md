@@ -150,15 +150,21 @@ Code decides, the model only reports:
   parts.` (stones are placed later anywhere in the studio, so the blank has no stone seats).
   Wearability thresholds in mm are checked by the
   workshop, not put in the prompt.
+- `image` (`{mediaType: image/jpeg|image/png, data: base64}`, at most 10 MB of base64) is the
+  customer's reference picture. The caller sends it again on every turn while the talk has it; it
+  goes to Claude before the text. The model reads the shape from it and ignores colours,
+  materials, stones and text in it; a picture never carries a restricted topic. A picture alone
+  is a valid turn. Recognisable characters and logos are not blocked.
 
 Errors: `400 INVALID_REQUEST`, `401 UNAUTHORIZED`, `422 RING_DESIGN_REFUSED` (model declined; ask
 for another description), `502 RING_DESIGN_INVALID_OUTPUT` (invalid or truncated output),
 `503 LLM_UNAVAILABLE` (provider error, or `LLM_PROVIDER` is not `anthropic`), `504
-RING_DESIGN_TIMEOUT`. Message text is never logged.
+RING_DESIGN_TIMEOUT`. Message text and pictures are never logged (only `picture: true`).
 
 Settings: `RING_DESIGN_MODEL` (default `claude-haiku-5-5`), `RING_DESIGN_EFFORT` (default `low`),
 `RING_DESIGN_THINKING` (default `off`; `claude-sonnet-5-5` / `claude-opus-5-5` reject a disabled
-thinking config and need `default`), `RING_DESIGN_TIMEOUT_SECONDS` (default 10). The system prompt
+thinking config and need `default`), `RING_DESIGN_TIMEOUT_SECONDS` (default 10), `RING_DESIGN_IMAGE_TIMEOUT_SECONDS` (default 20, for a
+turn with a picture). The system prompt
 is sent with `cache_control`.
 
 Eval against the real API (costs money): `.venv/Scripts/python eval/ring_design_eval.py`

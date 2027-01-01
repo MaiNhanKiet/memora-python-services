@@ -11,7 +11,7 @@ from ..core.config import Settings
 from ..core.errors import llm_unavailable, ring_design_invalid_output, ring_design_refused
 from .compose import apply_answers, compose
 from .models import ModelOutput, RingDesignRequest, RingSpec
-from .prompts import SYSTEM_PROMPT, build_user_prompt
+from .prompts import SYSTEM_PROMPT, build_user_content
 from .wire import OUTPUT_SCHEMA
 
 logger = logging.getLogger("memora.lightrag.ring_design")
@@ -48,7 +48,10 @@ class ClaudeRingDesigner:
                 api_key=settings.llm_api_key,
                 base_url=settings.llm_base_url or None,
                 max_retries=0,
-                timeout=settings.ring_design_timeout_seconds + 2,
+                timeout=max(
+                    settings.ring_design_timeout_seconds, settings.ring_design_image_timeout_seconds
+                )
+                + 2,
             )
         self._client: Any = client
 
@@ -64,7 +67,7 @@ class ClaudeRingDesigner:
             "system": [
                 {"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}
             ],
-            "messages": [{"role": "user", "content": build_user_prompt(request, spec)}],
+            "messages": [{"role": "user", "content": build_user_content(request, spec)}],
             "output_config": output_config,
         }
         if s.ring_design_thinking == "off":
@@ -94,6 +97,7 @@ class ClaudeRingDesigner:
             request.answers,
             request.language,
             has_message=request.message is not None,
+            has_picture=request.image is not None,
         )
 
     async def aclose(self) -> None:
