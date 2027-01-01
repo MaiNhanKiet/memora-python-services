@@ -115,7 +115,7 @@ class ClaudeRingDesigner:
             request.answers,
             request.language,
             has_message=request.message is not None,
-            has_picture=bool(request.images),
+            picture_count=len(request.images),
         )
 
     async def aclose(self) -> None:

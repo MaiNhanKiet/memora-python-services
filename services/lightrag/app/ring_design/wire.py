@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, get_args
 
-from .models import ENUM_FIELDS, RestrictedTopic, SpecField, Status
+from .models import ENUM_FIELDS, RestrictedTopic, SpecField, Status, UnusableReason
 
 
 def _nullable(kind: str) -> dict[str, Any]:
@@ -86,6 +86,15 @@ OUTPUT_SCHEMA: dict[str, Any] = _object(
         },
         "summary": _nullable("string"),
         "meshyPrompt": _nullable("string"),
+        "unusablePictures": {
+            "type": "array",
+            "items": _object(
+                {
+                    "picture": {"type": "integer"},
+                    "reason": {"type": "string", "enum": list(get_args(UnusableReason))},
+                }
+            ),
+        },
         "flags": _object({"promptInjection": {"type": "boolean"}}),
         "language": {"type": "string", "enum": ["vi", "en"]},
     }
