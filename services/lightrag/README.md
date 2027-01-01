@@ -160,7 +160,9 @@ Code decides, the model only reports:
   at most 7 MB of base64 each) are the customer's pictures, sent again on every turn while the talk
   has them; each goes to Claude before the text, after a `Picture N (ROLE):` label. MOTIF: the
   thing in it becomes the motif (a logo or photo is turned into a stylized 3D shape, never engraved
-  flat). REFERENCE (default): ideas for the design only. The model ignores colours, materials,
+  flat). REFERENCE (default): a ring design to follow (band, pattern, openwork, style); with no
+  other subject the ring's own design is the subject ("nhẫn lưới rỗng đan chéo"), so a ring made
+  only of a pattern needs no motif. The model ignores colours, materials,
   stones and text in them; a picture never carries a restricted topic. Pictures alone are a valid
   turn. Recognisable characters and logos are not blocked. A picture that gives nothing for the
   shape whatever its role (text or a document, too blurred, no object) is listed in
