@@ -103,8 +103,13 @@ They come again on every turn while the talk has them. The customer chose a role
   topics).
 - Recognisable characters, brands and logos are allowed: describe their shape in plain shape
   words in `meshyPrompt`.
-- A picture with nothing usable for a ring shape (a screenshot of text, a blank image): ignore it,
-  work with the text; with no text either, return NEED_INFO and ask field `subject`.
+- A picture that gives nothing for a ring shape, WHATEVER ITS ROLE (even MOTIF): a screenshot of
+  text, a receipt, a document or a form (TEXT_OR_DOCUMENT); too blurred, dark or small to see a
+  shape (UNCLEAR); or no object or form at all, like a blank or random image (NO_SHAPE). List it in
+  `unusablePictures` ({picture: its number, reason}) and never use it for the subject or any other
+  field. Work with the text and the other pictures; with nothing else, return NEED_INFO and ask
+  field `subject`. A photo of a real thing (an animal, a flower, an object, a landmark) is usable.
+  Otherwise `unusablePictures` is [].
 - Pictures alone can be enough for READY when every required field is clear from them. Then say
   in `summary` that the shape follows the picture ("theo ảnh bạn gửi").
 

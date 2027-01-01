@@ -26,6 +26,8 @@ from .models import (
     RingSpec,
     SpecField,
     Status,
+    UnusablePicture,
+    UnusableReason,
 )
 
 
@@ -138,6 +140,34 @@ GENERIC_SUBJECTS: dict[str, str] = {
     "leaf": "leaf",
 }
 _FILLER_WORDS = {"hinh", "con", "bong", "chiec", "cai", "mot", "a", "an", "the"}
+# A picture that gives nothing for the shape is kept by the caller and marked; the reply says why.
+UNUSABLE_WHY: dict[Language, dict[UnusableReason, str]] = {
+    "vi": {
+        "TEXT_OR_DOCUMENT": "ảnh chủ yếu là chữ hoặc giấy tờ",
+        "UNCLEAR": "ảnh mờ hoặc quá tối, không nhìn rõ hình",
+        "NO_SHAPE": "ảnh không có vật hay hình dáng nào dùng được cho nhẫn",
+    },
+    "en": {
+        "TEXT_OR_DOCUMENT": "it is mostly text or a document",
+        "UNCLEAR": "it is too blurred or dark to see a shape",
+        "NO_SHAPE": "it shows no object or form usable for a ring",
+    },
+}
+UNUSABLE_TEXT: dict[Language, str] = {
+    "vi": "Ảnh {n} không dùng được để tạo hình dáng nhẫn ({why}), mình bỏ qua ảnh này.",
+    "en": "Picture {n} cannot be used for the ring shape ({why}), so I left it out.",
+}
+
+
+def unusable_pictures(reported: list[UnusablePicture], picture_count: int) -> list[UnusablePicture]:
+    """Only pictures that were sent, each once, in order."""
+    seen: dict[int, UnusablePicture] = {}
+    for item in reported:
+        if 1 <= item.picture <= picture_count and item.picture not in seen:
+            seen[item.picture] = item
+    return [seen[n] for n in sorted(seen)]
+
+
 # With a picture the customer may keep the motif as drawn (decision 2027-01-01).
 AS_IN_PICTURE: dict[Language, QuestionOption] = {
     "vi": QuestionOption(label="Giống trong ảnh", value="giống trong ảnh"),
@@ -328,13 +358,15 @@ def compose(
     answers: list[Answer],
     language: Language,
     has_message: bool = True,
-    has_picture: bool = False,
+    picture_count: int = 0,
 ) -> dict[str, Any]:
     """Model output -> response fields (without latencyMs / model). `previous` is the request spec
     with the answers already applied. A turn with only picked answers (`has_message` false) never
     has restricted topics: the options come from us, so a topic could only be repeated from the
     history (seen live: the notice came back on every answer turn after "màu cam")."""
     lang: Language = output.language or language
+    has_picture = picture_count > 0
+    unusable = unusable_pictures(output.unusablePictures, picture_count)
     spec = apply_answers(merge_spec(previous, output.spec), answers)
     if spec.placement == "OPEN_ENDS" and spec.bandClosure != "OPEN":
         spec = spec.model_copy(update={"bandClosure": "OPEN"})
@@ -369,6 +401,9 @@ def compose(
 
     notice = NOTICE[lang] if topics else None
     parts = [p for p in (notice, MULTI_MATERIAL_NOTICE[lang] if multi else None) if p]
+    parts += [
+        UNUSABLE_TEXT[lang].format(n=u.picture, why=UNUSABLE_WHY[lang][u.reason]) for u in unusable
+    ]
     if status == "READY":
         parts.append(READY_TEXT[lang])
     elif status == "OUT_OF_SCOPE":
@@ -389,6 +424,7 @@ def compose(
         "summary": summary if ready else None,
         "meshyPrompt": meshy_prompt(description) if ready else None,
         "shapePrompt": shape_prompt(description) if ready else None,
+        "unusablePictures": [u.model_dump() for u in unusable],
         "flags": output.flags.model_dump(),
         "language": lang,
     }
