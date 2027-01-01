@@ -160,6 +160,11 @@ Code decides, the model only reports:
   shape whatever its role (text or a document, too blurred, no object) is listed in
   `unusablePictures` (`{picture, reason: TEXT_OR_DOCUMENT|UNCLEAR|NO_SHAPE}`), never used, and
   `reply` gets a fixed sentence saying so; the caller keeps the picture and marks it.
+- The language is decided in code (`ring_design/language.py`, like `guessLanguage` of the
+  Experience consultation): a Vietnamese letter means `vi`; otherwise common vi/en words are
+  counted; no clear winner, or a turn without text (chips, pictures), keeps the request
+  `language`. The caller sends back the `language` of the last answer. Every text of the answer
+  follows it; `meshyPrompt` is always English.
 
 Errors: `400 INVALID_REQUEST`, `401 UNAUTHORIZED`, `422 RING_DESIGN_REFUSED` (model declined; ask
 for another description), `502 RING_DESIGN_INVALID_OUTPUT` (invalid or truncated output, or
