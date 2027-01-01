@@ -167,6 +167,7 @@ class RingDesignRequest(BaseModel):
     answers: list[Answer] = Field(default_factory=list, max_length=4)
     history: list[ChatTurn] = Field(default_factory=list, max_length=12)
     spec: RingSpec | None = None
+    # The language of the turn before (or the app's default): kept when the message does not tell.
     language: Language = "vi"
     images: list[RingImage] = Field(default_factory=list, max_length=MAX_IMAGES)
 
