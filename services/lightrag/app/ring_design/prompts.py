@@ -190,9 +190,20 @@ def build_user_prompt(request: RingDesignRequest, spec: RingSpec) -> str:
     return "\n".join(parts)
 
 
-def build_user_content(request: RingDesignRequest, spec: RingSpec) -> str | list[dict[str, Any]]:
+# Added to the second try when the first one left out the description (see MissingDescription).
+DESCRIPTION_REMINDER = (
+    "<reminder>Every required field is known. Return status READY with questions [] and write "
+    "`summary` and `meshyPrompt` now; choose defaults for anything else.</reminder>"
+)
+
+
+def build_user_content(
+    request: RingDesignRequest, spec: RingSpec, remind: bool = False
+) -> str | list[dict[str, Any]]:
     """Plain text, or the picture first and then the text (Claude reads images best that way)."""
     text = build_user_prompt(request, spec)
+    if remind:
+        text += "\n" + DESCRIPTION_REMINDER
     if request.image is None:
         return text
     source = {"type": "base64", "media_type": request.image.mediaType, "data": request.image.data}

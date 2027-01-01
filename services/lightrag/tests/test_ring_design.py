@@ -94,7 +94,7 @@ class FakeMessages:
             await asyncio.sleep(self._client.delay)
         if self._client.error is not None:
             raise self._client.error
-        text = self._client.text
+        text = self._client.texts.pop(0) if self._client.texts else self._client.text
         return SimpleNamespace(
             content=[SimpleNamespace(type="text", text=text)] if text is not None else [],
             stop_reason=self._client.stop_reason,
@@ -105,6 +105,8 @@ class FakeAnthropic:
     def __init__(self, output: dict[str, Any] | str | None) -> None:
         self.text = json.dumps(output, ensure_ascii=False) if isinstance(output, dict) else output
         self.calls: list[dict[str, Any]] = []
+        # Answers for the next calls, in order; `text` once they are used up.
+        self.texts: list[str] = []
         self.error: Exception | None = None
         self.stop_reason = "end_turn"
         self.delay = 0.0
@@ -707,3 +709,40 @@ def test_kind_fallback_offers_as_in_picture_with_a_picture(engine):
     assert question["options"][0] == {"label": "Giống trong ảnh", "value": "giống trong ảnh"}
     r, _ = call(out, {"message": "nhẫn cá"}, engine)
     assert r.json()["data"]["questions"][0]["options"][0]["label"] == "Cá koi"
+
+
+# ---------------------------------------------------------------- second try without a description
+NO_DESCRIPTION = model_output(
+    spec={"subject": "cá koi", "placement": "TOP", "style": "STYLIZED"},
+    questions=[
+        {"field": "surface", "text": "Bề mặt?", "options": [{"label": "Bóng", "value": "POLISHED"}]}
+    ],
+)
+
+
+def test_missing_description_asks_once_more_with_a_reminder(engine):
+    ring, client = designer(READY)
+    client.texts = [json.dumps(NO_DESCRIPTION, ensure_ascii=False)]
+    with TestClient(create_app(engine, ring_designer=ring)) as c:
+        r = c.post(PATH, json={"message": "nhẫn cá koi trên mặt, cách điệu"}, headers=HEADERS)
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["status"] == "READY"
+    assert len(client.calls) == 2
+    assert "<reminder>" not in client.calls[0]["messages"][0]["content"]
+    assert "<reminder>" in client.calls[1]["messages"][0]["content"]
+
+
+def test_reminder_goes_in_the_text_block_of_a_picture_turn(engine):
+    ring, client = designer(READY)
+    client.texts = [json.dumps(NO_DESCRIPTION, ensure_ascii=False)]
+    with TestClient(create_app(engine, ring_designer=ring)) as c:
+        r = c.post(PATH, json={"image": {"mediaType": "image/png", "data": PNG}}, headers=HEADERS)
+    assert r.status_code == 200, r.text
+    second = client.calls[1]["messages"][0]["content"]
+    assert second[0]["type"] == "image" and "<reminder>" in second[1]["text"]
+
+
+def test_missing_description_twice_is_502(engine):
+    r, client = call(NO_DESCRIPTION, {"message": "x"}, engine)
+    assert_error(r, 502, "RING_DESIGN_INVALID_OUTPUT", PATH)
+    assert len(client.calls) == 2

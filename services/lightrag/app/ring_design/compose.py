@@ -12,7 +12,6 @@ from __future__ import annotations
 import unicodedata
 from typing import Any
 
-from ..core.errors import ring_design_invalid_output
 from .models import (
     ENUM_FIELDS,
     MAX_COUNT,
@@ -28,6 +27,13 @@ from .models import (
     SpecField,
     Status,
 )
+
+
+class MissingDescription(Exception):
+    """Every required field is known and no question is left, but the model wrote no `summary` or
+    `meshyPrompt` (seen live, mostly on a picture turn where it only asked an optional question).
+    The designer asks once more."""
+
 
 MAX_QUESTIONS = 2
 MAX_OPTIONS = 5
@@ -359,7 +365,7 @@ def compose(
         # Required fields known, no allowed question left: READY whatever the model said.
         status = "READY"
     else:
-        raise ring_design_invalid_output()
+        raise MissingDescription()
 
     notice = NOTICE[lang] if topics else None
     parts = [p for p in (notice, MULTI_MATERIAL_NOTICE[lang] if multi else None) if p]
