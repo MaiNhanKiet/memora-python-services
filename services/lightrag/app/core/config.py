@@ -72,6 +72,8 @@ class Settings:
     ring_design_effort: str = ""
     ring_design_thinking: str = "off"
     ring_design_timeout_seconds: float = 10.0
+    # A turn with the customer's picture uploads up to 10 MB to Claude first.
+    ring_design_image_timeout_seconds: float = 20.0
 
 
 def _flag(value: str | None) -> bool:
@@ -121,10 +123,11 @@ def _analyze_effort(source: Mapping[str, str], provider: str, thinking: str) -> 
     return raw
 
 
-def _ring_design(source: Mapping[str, str]) -> tuple[str, str, str, float]:
+def _ring_design(source: Mapping[str, str]) -> tuple[str, str, str, float, float]:
     """RING_DESIGN_MODEL (default claude-haiku-5-5), RING_DESIGN_EFFORT (default low),
     RING_DESIGN_THINKING (default off; claude-sonnet-5-5 / claude-opus-5-5 need `default`),
-    RING_DESIGN_TIMEOUT_SECONDS (default 10)."""
+    RING_DESIGN_TIMEOUT_SECONDS (default 10), RING_DESIGN_IMAGE_TIMEOUT_SECONDS (default 20, for
+    a turn with a picture)."""
     model = (source.get("RING_DESIGN_MODEL") or "claude-haiku-5-5").strip()
     effort = (source.get("RING_DESIGN_EFFORT") or "low").strip().lower()
     if effort not in LLM_EFFORTS:
@@ -140,7 +143,8 @@ def _ring_design(source: Mapping[str, str]) -> tuple[str, str, str, float]:
             "(thinking can be disabled only at effort high or below)."
         )
     timeout = _positive_float(source, "RING_DESIGN_TIMEOUT_SECONDS", 10.0)
-    return model, effort, thinking, timeout
+    image_timeout = _positive_float(source, "RING_DESIGN_IMAGE_TIMEOUT_SECONDS", 20.0)
+    return model, effort, thinking, timeout, image_timeout
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -190,7 +194,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
 
     analyze_effort = _analyze_effort(source, provider, thinking)
     analyze_timeout = _positive_float(source, "ANALYZE_TIMEOUT_SECONDS", 5.0)
-    ring_model, ring_effort, ring_thinking, ring_timeout = _ring_design(source)
+    ring_model, ring_effort, ring_thinking, ring_timeout, ring_image_timeout = _ring_design(source)
 
     llm_base_url = (source.get("LLM_BASE_URL") or "").strip()
     embedding_base_url = (source.get("EMBEDDING_BASE_URL") or "").strip()
@@ -246,6 +250,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         ring_design_effort=ring_effort,
         ring_design_thinking=ring_thinking,
         ring_design_timeout_seconds=ring_timeout,
+        ring_design_image_timeout_seconds=ring_image_timeout,
     )
 
 
