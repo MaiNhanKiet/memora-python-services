@@ -426,6 +426,7 @@ def compose(
         "meshyPrompt": meshy_prompt(description) if ready else None,
         "shapePrompt": shape_prompt(description) if ready else None,
         "unusablePictures": [u.model_dump() for u in unusable],
+        "copyRequested": output.copyRequested and picture_count > len(unusable),
         "flags": output.flags.model_dump(),
         "language": lang,
     }
