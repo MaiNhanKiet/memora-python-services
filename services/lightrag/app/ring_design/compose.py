@@ -364,7 +364,8 @@ def compose(
     with the answers already applied. A turn with only picked answers (`has_message` false) never
     has restricted topics: the options come from us, so a topic could only be repeated from the
     history (seen live: the notice came back on every answer turn after "màu cam")."""
-    lang: Language = output.language or language
+    # Decided in code (detect_language); the model's own guess followed the caller's hint.
+    lang: Language = language
     has_picture = picture_count > 0
     unusable = unusable_pictures(output.unusablePictures, picture_count)
     spec = apply_answers(merge_spec(previous, output.spec), answers)

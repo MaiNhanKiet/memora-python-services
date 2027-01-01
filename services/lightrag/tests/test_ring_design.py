@@ -20,6 +20,7 @@ from app.core.config import ConfigError, load_settings
 from app.main import create_app
 from app.ring_design.compose import MESHY_CONSTRAINTS, MULTI_MATERIAL_NOTICE, NOTICE, generic_kind
 from app.ring_design.designer import ClaudeRingDesigner
+from app.ring_design.language import detect_language
 from app.ring_design.models import RingDesignRequest, RingSpec
 from app.ring_design.prompts import SYSTEM_PROMPT, build_user_prompt
 from app.ring_design.wire import OUTPUT_SCHEMA
@@ -791,3 +792,42 @@ def test_text_turn_has_no_unusable_pictures(engine):
     )
     r, _ = call(out, {"message": "nhẫn"}, engine)
     assert r.json()["data"]["unusablePictures"] == []
+
+
+# ---------------------------------------------------------------- language decided in code
+@pytest.mark.parametrize(
+    ("text", "fallback", "expected"),
+    [
+        ("Tôi muốn nhẫn hình con cá", "en", "vi"),
+        ("ring hình con cá", "en", "vi"),  # one Vietnamese letter is enough
+        ("toi muon nhan hinh con ca", "en", "vi"),  # no diacritics
+        ("I want a ring shaped like a fish", "vi", "en"),
+        ("make the band thinner please", "vi", "en"),
+        ("koi", "en", "en"),  # does not tell: the turn before
+        ("koi", "vi", "vi"),
+        ("size 14", "vi", "vi"),
+        (None, "en", "en"),
+    ],
+)
+def test_detect_language(text, fallback, expected):
+    assert detect_language(text, fallback) == expected
+
+
+def test_english_message_gets_english_text_even_with_a_vi_hint(engine):
+    out = model_output(
+        restrictedTopics=["MATERIAL_COLOR"], missingFields=["subject"], language="vi"
+    )
+    r, client = call(out, {"message": "I want a fish ring in orange", "language": "vi"}, engine)
+    data = r.json()["data"]
+    assert data["language"] == "en" and data["notice"] == NOTICE["en"]
+    assert "<language>English</language>" in client.calls[0]["messages"][0]["content"]
+
+
+def test_turn_without_text_keeps_the_callers_language(engine):
+    out = model_output(
+        spec={"subject": "cá koi"}, missingFields=["placement", "style"], language="vi"
+    )
+    answers = [{"field": "subjectDetail", "value": "koi", "label": "Koi"}]
+    r, client = call(out, {"answers": answers, "language": "en"}, engine)
+    assert r.json()["data"]["language"] == "en"
+    assert "<language>English</language>" in client.calls[0]["messages"][0]["content"]
