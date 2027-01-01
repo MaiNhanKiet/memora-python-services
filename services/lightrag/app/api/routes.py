@@ -275,7 +275,10 @@ async def analyze(request: Request, body: AnalyzeRequest, analyzer: Analysis) ->
     description=(
         "Khách chỉ được mô tả hình dáng phôi nhẫn. Mỗi lượt gửi `message` (khách tự gõ) và/hoặc "
         "`answers` (lựa chọn khách bấm), kèm `history` và `spec` của lượt trước (dịch vụ không lưu "
-        "gì). Trả `status` (NEED_INFO / READY / OUT_OF_SCOPE), câu hỏi gợi ý có lựa chọn, `spec` "
+        "gì). `image` (jpg/png base64, tối đa 10 MB base64) là ảnh tham chiếu của khách, gửi lại "
+        "mỗi lượt khi cuộc chat có ảnh: model đọc hình dáng từ ảnh, bỏ qua màu, vật liệu, đá và "
+        "chữ trong ảnh. Lượt có ảnh chờ tối đa `RING_DESIGN_IMAGE_TIMEOUT_SECONDS`. "
+        "Trả `status` (NEED_INFO / READY / OUT_OF_SCOPE), câu hỏi gợi ý có lựa chọn, `spec` "
         "đã cập nhật, và khi READY thì `summary` (tiếng Việt cho khách xác nhận) cùng "
         "`meshyPrompt` (tiếng Anh, đã gắn ràng buộc một vật liệu). Khi tin nhắn đụng tới size "
         "nhẫn, vật liệu/màu, đá hoặc chữ khắc thì `restrictedTopics` có giá trị và `notice` là "
@@ -309,7 +312,12 @@ async def analyze(request: Request, body: AnalyzeRequest, analyzer: Analysis) ->
 async def ring_design_analyze(
     request: Request, body: RingDesignRequest, designer: Designer
 ) -> JSONResponse:
-    timeout = get_settings().ring_design_timeout_seconds
+    settings = get_settings()
+    timeout = (
+        settings.ring_design_timeout_seconds
+        if body.image is None
+        else settings.ring_design_image_timeout_seconds
+    )
     started = time.monotonic()
     try:
         result = await asyncio.wait_for(designer.analyze(body), timeout=timeout)
@@ -327,6 +335,7 @@ async def ring_design_analyze(
             multiMaterial=data.multiMaterial,
             missing=data.missingFields,
             questions=len(data.questions),
+            picture=body.image is not None,
             promptInjection=data.flags.promptInjection,
             latencyMs=latency,
         ),

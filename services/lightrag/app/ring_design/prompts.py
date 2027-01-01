@@ -4,6 +4,7 @@ the final status and the fixed Meshy constraints (see `compose.py`)."""
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from .models import RingDesignRequest, RingSpec
 
@@ -81,6 +82,27 @@ as given.
   customer's words that fit no field ("có sóng nước dưới bụng cá").
 Never put a material, colour, stone, text or ring size into any spec field.
 
+## Reference picture
+When the input has <picture>attached</picture>, the image before the text is the customer's
+reference picture of the ring they want. It comes again on every turn while the talk has it.
+- Read the SHAPE from it and fill the spec fields the customer has not stated: subject and its
+  kind, placement, style, pose, count, relief, band profile, cut-outs, surface, details. What the
+  customer types or picks always wins over the picture.
+- The picture may show a whole ring, a sketch, or only the motif (a photo of a koi, a flower):
+  use the motif as the subject; ask placement and style only when the picture does not show them.
+- Fill `subjectDetail` from the picture only when the kind is clearly recognisable (a koi, a
+  lotus). Never guess a kind for a cartoon or simplified motif: ask field `subjectDetail` and make
+  the first option "Giống trong ảnh" (value "giống trong ảnh") / "As in the picture".
+- Ignore colours, materials, gemstones and any text or letters in the picture: never put them in
+  the spec and never report a restricted topic because of the picture (only <message> carries
+  topics).
+- Recognisable characters, brands and logos are allowed: describe their shape in plain shape
+  words in `meshyPrompt`.
+- A picture with nothing usable for a ring shape (a screenshot of text, a blank image): ignore it,
+  work with the text; with no text either, return NEED_INFO and ask field `subject`.
+- A picture alone can be enough for READY when every required field is clear from it. Then say in
+  `summary` that the shape follows the picture ("theo ảnh bạn gửi").
+
 ## Completeness and questions
 - Required before READY: subject, subjectDetail when the subject is generic, placement and style.
 - Ask only about missing required fields. Once they are all known, NEVER ask about pose, count,
@@ -115,7 +137,9 @@ Never put a material, colour, stone, text or ring size into any spec field.
 
 ## Summary and Meshy prompt (all required fields known)
 - `summary`: 1-3 sentences in the customer's language describing the whole shape for the customer
-  to confirm. Mark every choice the customer did not state with "(mặc định)" / "(default)", e.g.
+  to confirm. Shape only: never mention material, colour, stones, text or ring size, not even to
+  say they come later or were left out of the picture (the app shows that notice). Mark every
+  choice the customer did not state with "(mặc định)" / "(default)", e.g.
   "nổi khối thấp (mặc định), bề mặt bóng trơn (mặc định)", so they can change it.
 - `meshyPrompt`: ONE English description of the ring shape for a text-to-3D model, at most 350
   characters: start with "A ring", then motif, kind, placement, pose, style, relief, band, part
@@ -159,6 +183,17 @@ def build_user_prompt(request: RingDesignRequest, spec: RingSpec) -> str:
             for a in request.answers
         ]
         parts.append("<answers>\n" + json.dumps(picked, ensure_ascii=False) + "\n</answers>")
+    if request.image is not None:
+        parts.append("<picture>attached</picture>")
     if request.message is not None:
         parts.append("<message>\n" + request.message + "\n</message>")
     return "\n".join(parts)
+
+
+def build_user_content(request: RingDesignRequest, spec: RingSpec) -> str | list[dict[str, Any]]:
+    """Plain text, or the picture first and then the text (Claude reads images best that way)."""
+    text = build_user_prompt(request, spec)
+    if request.image is None:
+        return text
+    source = {"type": "base64", "media_type": request.image.mediaType, "data": request.image.data}
+    return [{"type": "image", "source": source}, {"type": "text", "text": text}]

@@ -7,6 +7,8 @@ reports them as `restrictedTopics` so the caller shows a fixed notice.
 
 from __future__ import annotations
 
+import base64
+import binascii
 from typing import Annotated, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -106,6 +108,35 @@ class Answer(BaseModel):
         return self
 
 
+ImageMediaType = Literal["image/jpeg", "image/png"]
+# Claude takes at most 10 MB of base64 per image (about 7.5 MB of file).
+MAX_IMAGE_BASE64 = 10 * 1024 * 1024
+_IMAGE_SIGNATURES: dict[str, bytes] = {
+    "image/jpeg": b"\xff\xd8\xff",
+    "image/png": b"\x89PNG\r\n\x1a\n",
+}
+
+
+class RingImage(BaseModel):
+    """The customer's reference picture, sent again on every turn while the talk has it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mediaType: ImageMediaType
+    data: str = Field(min_length=16, max_length=MAX_IMAGE_BASE64, description="Base64, no prefix.")
+
+    @model_validator(mode="after")
+    def _is_that_picture(self) -> RingImage:
+        # All of it: Claude answers a broken picture with a 400 that would look like an outage.
+        try:
+            decoded = base64.b64decode(self.data, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("image.data must be base64") from exc
+        if not decoded.startswith(_IMAGE_SIGNATURES[self.mediaType]):
+            raise ValueError(f"image.data is not a {self.mediaType} file")
+        return self
+
+
 class RingDesignRequest(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -130,11 +161,12 @@ class RingDesignRequest(BaseModel):
     history: list[ChatTurn] = Field(default_factory=list, max_length=12)
     spec: RingSpec | None = None
     language: Language = "vi"
+    image: RingImage | None = None
 
     @model_validator(mode="after")
     def _has_input(self) -> RingDesignRequest:
-        if self.message is None and not self.answers:
-            raise ValueError("message or answers is required")
+        if self.message is None and not self.answers and self.image is None:
+            raise ValueError("message, answers or image is required")
         return self
 
 

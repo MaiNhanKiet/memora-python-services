@@ -6,6 +6,7 @@ The Claude client is a fake (no network): it returns the JSON a model would prod
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from types import SimpleNamespace
 from typing import Any
@@ -627,3 +628,82 @@ def test_ring_design_config_defaults():
 def test_ring_design_config_errors(env):
     with pytest.raises(ConfigError):
         load_settings({**ANTHROPIC_ENV, **env})
+
+
+# ---------------------------------------------------------------- reference picture
+PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64).decode()
+JPEG = base64.b64encode(b"\xff\xd8\xff\xe0" + b"\x00" * 64).decode()
+
+
+def test_picture_alone_is_enough_and_goes_first_to_claude(engine):
+    r, client = call(READY, {"image": {"mediaType": "image/png", "data": PNG}}, engine)
+    assert r.status_code == 200, r.text
+    content = client.calls[0]["messages"][0]["content"]
+    assert content[0] == {
+        "type": "image",
+        "source": {"type": "base64", "media_type": "image/png", "data": PNG},
+    }
+    assert content[1]["type"] == "text" and "<picture>attached</picture>" in content[1]["text"]
+
+
+def test_text_only_turn_stays_plain_text(engine):
+    _, client = call(READY, {"message": "nhẫn cá koi"}, engine)
+    assert isinstance(client.calls[0]["messages"][0]["content"], str)
+
+
+def test_picture_alone_never_carries_a_topic(engine):
+    out = model_output(
+        restrictedTopics=["MATERIAL_COLOR", "GEMSTONE"],
+        spec={"subject": "cá koi"},
+        missingFields=["placement", "style"],
+    )
+    r, _ = call(out, {"image": {"mediaType": "image/jpeg", "data": JPEG}}, engine)
+    data = r.json()["data"]
+    assert data["restrictedTopics"] == [] and data["notice"] is None
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        {"mediaType": "image/png", "data": "không phải base64 !!!!"},
+        {"mediaType": "image/png", "data": JPEG},  # a jpeg called png
+        {"mediaType": "image/webp", "data": PNG},
+        {"mediaType": "image/png", "data": PNG, "url": "https://x"},
+    ],
+)
+def test_broken_picture_is_400_and_claude_is_not_called(engine, image):
+    r, client = call(READY, {"message": "x", "image": image}, engine)
+    assert_error(r, 400, "INVALID_REQUEST", PATH)
+    assert client.calls == []
+
+
+def test_picture_turn_waits_longer(engine, monkeypatch):
+    monkeypatch.setenv("RING_DESIGN_TIMEOUT_SECONDS", "0.05")
+    ring, client = designer(READY)
+    client.delay = 0.2
+    with TestClient(create_app(engine, ring_designer=ring)) as c:
+        r = c.post(PATH, json={"image": {"mediaType": "image/png", "data": PNG}}, headers=HEADERS)
+    assert r.status_code == 200, r.text
+
+
+def test_picture_is_not_logged(engine, capsys):
+    r, _ = call(READY, {"image": {"mediaType": "image/png", "data": PNG}}, engine)
+    assert r.status_code == 200
+    out = capsys.readouterr().out
+    assert PNG not in out and '"picture": true' in out
+
+
+def test_picture_timeout_config():
+    assert load_settings(ANTHROPIC_ENV).ring_design_image_timeout_seconds == 20.0
+    with pytest.raises(ConfigError):
+        load_settings({**ANTHROPIC_ENV, "RING_DESIGN_IMAGE_TIMEOUT_SECONDS": "0"})
+
+
+def test_kind_fallback_offers_as_in_picture_with_a_picture(engine):
+    out = model_output(spec={"subject": "con cá", "placement": "TOP", "style": "STYLIZED"})
+    r, _ = call(out, {"image": {"mediaType": "image/png", "data": PNG}}, engine)
+    question = r.json()["data"]["questions"][0]
+    assert question["field"] == "subjectDetail"
+    assert question["options"][0] == {"label": "Giống trong ảnh", "value": "giống trong ảnh"}
+    r, _ = call(out, {"message": "nhẫn cá"}, engine)
+    assert r.json()["data"]["questions"][0]["options"][0]["label"] == "Cá koi"

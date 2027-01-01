@@ -132,6 +132,11 @@ GENERIC_SUBJECTS: dict[str, str] = {
     "leaf": "leaf",
 }
 _FILLER_WORDS = {"hinh", "con", "bong", "chiec", "cai", "mot", "a", "an", "the"}
+# With a picture the customer may keep the motif as drawn (decision 2027-01-01).
+AS_IN_PICTURE: dict[Language, QuestionOption] = {
+    "vi": QuestionOption(label="Giống trong ảnh", value="giống trong ảnh"),
+    "en": QuestionOption(label="As in the picture", value="as in the picture"),
+}
 KIND_OPTIONS: dict[str, dict[Language, list[str]]] = {
     "fish": {
         "vi": ["Cá koi", "Cá chép", "Cá betta", "Cá ngựa"],
@@ -233,12 +238,16 @@ def clean_questions(questions: list[Question]) -> list[Question]:
     return cleaned
 
 
-def fallback_question(field: SpecField, spec: RingSpec, language: Language) -> Question:
+def fallback_question(
+    field: SpecField, spec: RingSpec, language: Language, has_picture: bool = False
+) -> Question:
     text = FALLBACK_QUESTION[language].get(field, FALLBACK_QUESTION[language]["subject"])
     if field == "subjectDetail":
         kind = generic_kind(spec.subject)
         labels = KIND_OPTIONS[kind][language] if kind else []
         options = [QuestionOption(label=label, value=label) for label in labels]
+        if has_picture:
+            options = [AS_IN_PICTURE[language], *options][:MAX_OPTIONS]
     else:
         enum_labels = ENUM_LABELS[language].get(field, {})
         options = [QuestionOption(label=label, value=code) for code, label in enum_labels.items()]
@@ -261,14 +270,19 @@ def drop_optional_questions(questions: list[Question], spec: RingSpec) -> list[Q
 
 
 def ensure_detail_question(
-    questions: list[Question], missing: list[SpecField], spec: RingSpec, language: Language
+    questions: list[Question],
+    missing: list[SpecField],
+    spec: RingSpec,
+    language: Language,
+    has_picture: bool = False,
 ) -> list[Question]:
     """While the kind of a subject is missing, the kind question always comes first."""
     if "subjectDetail" not in missing:
         return questions
     if any(q.field == "subjectDetail" for q in questions):
         return sorted(questions, key=lambda q: q.field != "subjectDetail")
-    return [fallback_question("subjectDetail", spec, language), *questions][:MAX_QUESTIONS]
+    first = fallback_question("subjectDetail", spec, language, has_picture)
+    return [first, *questions][:MAX_QUESTIONS]
 
 
 def missing_fields(spec: RingSpec, model_missing: list[SpecField]) -> list[SpecField]:
@@ -308,6 +322,7 @@ def compose(
     answers: list[Answer],
     language: Language,
     has_message: bool = True,
+    has_picture: bool = False,
 ) -> dict[str, Any]:
     """Model output -> response fields (without latencyMs / model). `previous` is the request spec
     with the answers already applied. A turn with only picked answers (`has_message` false) never
@@ -337,9 +352,9 @@ def compose(
         status, questions = "OUT_OF_SCOPE", []
     elif missing or questions:
         status = "NEED_INFO"
-        questions = ensure_detail_question(questions, missing, spec, lang)
+        questions = ensure_detail_question(questions, missing, spec, lang, has_picture)
         if not questions:
-            questions = [fallback_question(missing[0], spec, lang)]
+            questions = [fallback_question(missing[0], spec, lang, has_picture)]
     elif description and summary:
         # Required fields known, no allowed question left: READY whatever the model said.
         status = "READY"
