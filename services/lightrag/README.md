@@ -148,6 +148,10 @@ Code decides, the model only reports:
 - Once those are known, optional questions are dropped and the turn is `READY` (defaults are named
   in `summary`). Only two questions survive: the layout of 2+ motifs (`pose`) and an ambiguous size
   wish (`detailAdjustments`).
+- A restricted topic is kept only when the message itself has a word about it
+  (`ring_design/topic_words.py`): the model sometimes repeated one from the history.
+- When the subject changes ("con cá" -> "bông hoa", not "con cá" -> "cá koi"), the old subject's
+  `subjectDetail`, `pose` and `count` are dropped, so the new kind is asked.
 - Picked answers always win over the model; a field the model leaves empty keeps the previous value;
   `placement: OPEN_ENDS` forces `bandClosure: OPEN`.
 - `meshyPrompt` = the model's English shape description (cut to 450 characters on a word) plus the
@@ -169,8 +173,8 @@ Code decides, the model only reports:
   `unusablePictures` (`{picture, reason: TEXT_OR_DOCUMENT|UNCLEAR|NO_SHAPE}`), never used, and
   `reply` gets a fixed sentence saying so; the caller keeps the picture and marks it.
 - `copyRequested` is decided in code (`ring_design/copy_wish.py`): true when the message has a
-  copy phrase ("giống", "y chang", "như ảnh", "copy", "like this", "exactly"…, with or without
-  diacritics); when only an earlier message had one, the model says whether it was taken back;
+  copy phrase ("làm giống", "giống ảnh/mẫu/cái này", "giống hệt", "y chang", "như ảnh", "copy",
+  "like this", "exactly"…, with or without diacritics; "giống" alone, as in "cá giống koi", is not); when only an earlier message had one, the model says whether it was taken back;
   never for a picture alone; false without a usable picture. The caller then puts its "copy the
   picture" action first.
 - `copyChanges` (only with `copyRequested`): what the customer wants changed on the pictured
