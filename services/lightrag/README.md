@@ -181,6 +181,11 @@ Code decides, the model only reports:
   ring, in English shape words, at most 250 characters ("add a stylized dragon head on the top of
   the band"); null when the ring is wanted as it is. The caller's "recreate the pictured ring"
   prompt keeps everything else.
+- `copyPictures` (only with `copyRequested`): the numbers of the REFERENCE pictures to copy (the
+  one the customer chose, "Giống ảnh 2" -> `[2]`); `[]` means all of them. Usable REFERENCE
+  pictures only.
+- After 3 question rounds (`<question_rounds_used>`), code fills a missing `placement` with TOP
+  and `style` with STYLIZED and drops questions about them.
 - The language is decided in code (`ring_design/language.py`, like `guessLanguage` of the
   Experience consultation): a Vietnamese letter means `vi`; otherwise common vi/en words are
   counted; no clear winner, or a turn without text (chips, pictures), keeps the request
