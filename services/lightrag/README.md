@@ -173,6 +173,10 @@ Code decides, the model only reports:
   diacritics); when only an earlier message had one, the model says whether it was taken back;
   never for a picture alone; false without a usable picture. The caller then puts its "copy the
   picture" action first.
+- `copyChanges` (only with `copyRequested`): what the customer wants changed on the pictured
+  ring, in English shape words, at most 250 characters ("add a stylized dragon head on the top of
+  the band"); null when the ring is wanted as it is. The caller's "recreate the pictured ring"
+  prompt keeps everything else.
 - The language is decided in code (`ring_design/language.py`, like `guessLanguage` of the
   Experience consultation): a Vietnamese letter means `vi`; otherwise common vi/en words are
   counted; no clear winner, or a turn without text (chips, pictures), keeps the request

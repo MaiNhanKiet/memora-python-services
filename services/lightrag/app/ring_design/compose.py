@@ -348,6 +348,19 @@ def shape_prompt(description: str) -> str:
     return text
 
 
+MAX_COPY_CHANGES = 250
+
+
+def copy_changes(text: str | None) -> str | None:
+    """The changes to a copied picture, on one line, cut to 250 characters on a word."""
+    plain = " ".join((text or "").split()).rstrip(".")
+    if not plain:
+        return None
+    if len(plain) > MAX_COPY_CHANGES:
+        plain = plain[:MAX_COPY_CHANGES].rsplit(" ", 1)[0].rstrip(",;")
+    return plain
+
+
 def meshy_prompt(description: str) -> str:
     return f"{shape_prompt(description)} {MESHY_CONSTRAINTS}"
 
@@ -414,6 +427,10 @@ def compose(
         parts.append("\n".join(q.text for q in questions))
 
     ready = status == "READY"
+    # `copy_requested` is decided in code (copy_wish); the model's word is only the fallback.
+    copy = (output.copyRequested if copy_requested is None else copy_requested) and (
+        picture_count > len(unusable)
+    )
     return {
         "status": status,
         "restrictedTopics": topics,
@@ -427,9 +444,8 @@ def compose(
         "meshyPrompt": meshy_prompt(description) if ready else None,
         "shapePrompt": shape_prompt(description) if ready else None,
         "unusablePictures": [u.model_dump() for u in unusable],
-        # `copy_requested` is decided in code (copy_wish); the model's word is only the fallback.
-        "copyRequested": (output.copyRequested if copy_requested is None else copy_requested)
-        and picture_count > len(unusable),
+        "copyRequested": copy,
+        "copyChanges": copy_changes(output.copyChanges) if copy else None,
         "flags": output.flags.model_dump(),
         "language": lang,
     }

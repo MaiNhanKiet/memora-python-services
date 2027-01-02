@@ -223,6 +223,7 @@ class ModelOutput(BaseModel):
     meshyPrompt: str | None = Field(max_length=2000)
     unusablePictures: list[UnusablePicture] = Field(max_length=10)
     copyRequested: bool
+    copyChanges: str | None = Field(max_length=600)
     flags: RingDesignFlags
     language: Language
 
@@ -246,6 +247,10 @@ class RingDesignData(BaseModel):
     # The customer wants the ring made like the pictures ("làm giống ảnh"); only with pictures.
     # The caller puts its "copy the picture" action first.
     copyRequested: bool
+    # With copyRequested: what the customer wants changed on the pictured ring, in English shape
+    # words ("add a stylized dragon head on the top of the band"); the caller adds it to its
+    # "recreate the pictured ring" prompt. Null when nothing changes.
+    copyChanges: str | None
     flags: RingDesignFlags
     language: Language
     latencyMs: int

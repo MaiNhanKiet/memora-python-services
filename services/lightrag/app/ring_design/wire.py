@@ -2,7 +2,7 @@
 
 Structured outputs accept only a subset of JSON Schema: no numeric ranges or item counts (the
 Pydantic `ModelOutput` checks them afterwards), and at most 16 nullable (union) properties; this
-schema has 14.
+schema has 15.
 """
 
 from __future__ import annotations
@@ -96,6 +96,7 @@ OUTPUT_SCHEMA: dict[str, Any] = _object(
             ),
         },
         "copyRequested": {"type": "boolean"},
+        "copyChanges": _nullable("string"),
         "flags": _object({"promptInjection": {"type": "boolean"}}),
         "language": {"type": "string", "enum": ["vi", "en"]},
     }
