@@ -224,6 +224,7 @@ class ModelOutput(BaseModel):
     unusablePictures: list[UnusablePicture] = Field(max_length=10)
     copyRequested: bool
     copyChanges: str | None = Field(max_length=600)
+    copyPictures: list[int] = Field(max_length=10)
     flags: RingDesignFlags
     language: Language
 
@@ -251,6 +252,9 @@ class RingDesignData(BaseModel):
     # words ("add a stylized dragon head on the top of the band"); the caller adds it to its
     # "recreate the pictured ring" prompt. Null when nothing changes.
     copyChanges: str | None
+    # With copyRequested: the numbers (1-based, in `images`) of the REFERENCE pictures to copy,
+    # e.g. only 2 after the customer picked "Giống ảnh 2"; [] means all of them.
+    copyPictures: list[int]
     flags: RingDesignFlags
     language: Language
     latencyMs: int

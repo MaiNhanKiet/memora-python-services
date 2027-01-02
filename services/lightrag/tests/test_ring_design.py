@@ -76,6 +76,7 @@ def model_output(**overrides: Any) -> dict[str, Any]:
         "unusablePictures": [],
         "copyRequested": False,
         "copyChanges": None,
+        "copyPictures": [],
         "flags": {"promptInjection": False},
         "language": "vi",
         **overrides,
@@ -935,3 +936,34 @@ def test_a_topic_without_a_word_in_the_message_is_dropped(engine):
     assert data["restrictedTopics"] == [] and data["notice"] is None
     r, _ = call(out, {"message": "nhẫn màu cam"}, engine)
     assert r.json()["data"]["restrictedTopics"] == ["MATERIAL_COLOR"]
+
+
+# ---------------------------------------------------------------- copy pictures, question rounds
+def test_copy_pictures_keep_usable_reference_numbers_only(engine):
+    out = model_output(
+        copyRequested=True,
+        copyPictures=[3, 2, 2, 1, 9],
+        spec={"subject": "x"},
+        missingFields=["placement"],
+        unusablePictures=[{"picture": 3, "reason": "UNCLEAR"}],
+    )
+    images = [{"role": "MOTIF", "mediaType": "image/png", "data": PNG}, ONE_PNG[0], ONE_PNG[0]]
+    data = call(out, {"message": "giống ảnh 2", "images": images}, engine)[0].json()["data"]
+    assert data["copyPictures"] == [2]  # 1 is a MOTIF, 3 unusable, 9 not sent
+
+
+def test_after_three_rounds_code_fills_placement_and_style(engine):
+    out = model_output(
+        spec={"subject": "trái tim"},
+        missingFields=["placement", "style"],
+        questions=[{"field": "placement", "text": "Ở đâu?", "options": []}],
+        summary="Nhẫn trái tim.",
+        meshyPrompt="A ring with a heart",
+    )
+    history = [{"role": r, "content": "x"} for r in ("user", "assistant") * 3]
+    data = call(out, {"message": "không biết", "history": history}, engine)[0].json()["data"]
+    assert data["status"] == "READY"
+    assert (data["spec"]["placement"], data["spec"]["style"]) == ("TOP", "STYLIZED")
+    # Before the third round the question stays.
+    data = call(out, {"message": "không biết", "history": history[:2]}, engine)[0].json()["data"]
+    assert data["status"] == "NEED_INFO"

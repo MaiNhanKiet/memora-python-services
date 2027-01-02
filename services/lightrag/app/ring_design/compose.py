@@ -29,6 +29,7 @@ from .models import (
     UnusablePicture,
     UnusableReason,
 )
+from .prompts import MAX_QUESTION_ROUNDS
 from .topic_words import mentioned_topics
 
 
@@ -386,6 +387,14 @@ def copy_changes(text: str | None) -> str | None:
     return plain
 
 
+def copy_pictures(
+    chosen: list[int], references: list[int], unusable: list[UnusablePicture]
+) -> list[int]:
+    """The REFERENCE pictures to copy, usable ones only, each once; [] for all of them."""
+    bad = {u.picture for u in unusable}
+    return sorted({n for n in chosen if n in references and n not in bad})
+
+
 def meshy_prompt(description: str) -> str:
     return f"{shape_prompt(description)} {MESHY_CONSTRAINTS}"
 
@@ -399,6 +408,8 @@ def compose(
     picture_count: int = 0,
     copy_requested: bool | None = None,
     message: str | None = None,
+    reference_numbers: list[int] | None = None,
+    rounds_used: int = 0,
 ) -> dict[str, Any]:
     """Model output -> response fields (without latencyMs / model). `previous` is the request spec
     with the answers already applied. A turn with only picked answers (`has_message` false) never
@@ -409,6 +420,13 @@ def compose(
     has_picture = picture_count > 0
     unusable = unusable_pictures(output.unusablePictures, picture_count)
     spec = apply_answers(merge_spec(previous, output.spec), answers)
+    # After MAX_QUESTION_ROUNDS the defaults fill placement and style (code, not only the prompt).
+    filled: list[str] = []
+    if rounds_used >= MAX_QUESTION_ROUNDS:
+        defaults = {"placement": "TOP", "style": "STYLIZED"}
+        filled = [name for name in defaults if getattr(spec, name) is None]
+        if filled:
+            spec = spec.model_copy(update={name: defaults[name] for name in filled})
     if spec.placement == "OPEN_ENDS" and spec.bandClosure != "OPEN":
         spec = spec.model_copy(update={"bandClosure": "OPEN"})
 
@@ -425,7 +443,7 @@ def compose(
         topics.append("MATERIAL_COLOR")
 
     missing = missing_fields(spec, output.missingFields)
-    questions = clean_questions(output.questions)
+    questions = [q for q in clean_questions(output.questions) if q.field not in filled]
     if not missing:
         questions = drop_optional_questions(questions, spec)
     description = (output.meshyPrompt or "").strip()
@@ -477,6 +495,9 @@ def compose(
         "unusablePictures": [u.model_dump() for u in unusable],
         "copyRequested": copy,
         "copyChanges": copy_changes(output.copyChanges) if copy else None,
+        "copyPictures": copy_pictures(output.copyPictures, reference_numbers or [], unusable)
+        if copy
+        else [],
         "flags": output.flags.model_dump(),
         "language": lang,
     }
