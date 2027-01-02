@@ -890,3 +890,48 @@ def test_copy_changes_only_with_a_copy_wish(engine):
     assert data["copyChanges"] == "add a stylized dragon head on the top of the band"
     body = {"message": "nhẫn có đầu rồng", "images": ONE_PNG}  # no copy phrase
     assert call(out, body, engine)[0].json()["data"]["copyChanges"] is None
+
+
+# ---------------------------------------------------------------- UX fixes (2027-01-02)
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("nhẫn cá giống koi", False),  # "giống" = a breed
+        ("hình con cá giống cá chép", False),
+        ("không giống lắm cũng được", False),
+        ("làm giống nhẫn này nhưng thêm đầu rồng", True),
+        ("giống hệt cái này", True),
+        ("như ảnh nhé", True),
+    ],
+)
+def test_giong_alone_is_not_a_copy_wish(message, expected):
+    assert copy_wish(message, [], False) is expected
+
+
+def test_changing_the_subject_drops_the_old_kind(engine):
+    out = model_output(spec={"subject": "bông hoa"}, missingFields=["subjectDetail"])
+    previous = {"subject": "con cá", "subjectDetail": "cá koi", "placement": "WRAP", "pose": "uốn"}
+    r, _ = call(out, {"message": "thôi đổi sang bông hoa", "spec": previous}, engine)
+    data = r.json()["data"]
+    assert data["spec"]["subjectDetail"] is None and data["spec"]["pose"] is None
+    assert data["spec"]["placement"] == "WRAP"  # not a field of the subject
+    assert data["questions"][0]["field"] == "subjectDetail"
+    assert [o["label"] for o in data["questions"][0]["options"]][:2] == ["Hoa hồng", "Hoa sen"]
+
+
+def test_same_subject_keeps_the_kind(engine):
+    out = model_output(spec={"subject": "cá koi"}, missingFields=["placement"])
+    previous = {"subject": "con cá", "subjectDetail": "cá koi"}
+    r, _ = call(out, {"message": "cá koi nhé", "spec": previous}, engine)
+    assert r.json()["data"]["spec"]["subjectDetail"] == "cá koi"
+
+
+def test_a_topic_without_a_word_in_the_message_is_dropped(engine):
+    out = model_output(
+        restrictedTopics=["MATERIAL_COLOR"], spec={"subject": "x"}, missingFields=["placement"]
+    )
+    r, _ = call(out, {"message": "thôi làm nhẫn giống ảnh", "images": ONE_PNG}, engine)
+    data = r.json()["data"]
+    assert data["restrictedTopics"] == [] and data["notice"] is None
+    r, _ = call(out, {"message": "nhẫn màu cam"}, engine)
+    assert r.json()["data"]["restrictedTopics"] == ["MATERIAL_COLOR"]

@@ -29,6 +29,7 @@ from .models import (
     UnusablePicture,
     UnusableReason,
 )
+from .topic_words import mentioned_topics
 
 
 class MissingDescription(Exception):
@@ -229,10 +230,34 @@ def apply_answers(spec: RingSpec, answers: list[Answer]) -> RingSpec:
     return RingSpec.model_validate({**spec.model_dump(), **update})
 
 
+def _subject_words(subject: str | None) -> str:
+    words = _plain(subject or "").split()
+    while words and words[0] in _FILLER_WORDS:
+        words = words[1:]
+    return " ".join(words)
+
+
+def same_subject(before: str | None, after: str | None) -> bool:
+    """ "con cá" and "cá koi" are the same subject; "con cá" and "bông hoa" are not."""
+    a, b = _subject_words(before), _subject_words(after)
+    if not a or not b:
+        return True
+    return f" {a} " in f" {b} " or f" {b} " in f" {a} "
+
+
+# What belongs to one subject: dropped when the customer changes the subject ("cá" -> "hoa"),
+# otherwise the kind "cá koi" would stay and the question "hoa loại nào?" would be skipped.
+_SUBJECT_FIELDS = ("subjectDetail", "pose", "count")
+
+
 def merge_spec(previous: RingSpec, model_spec: RingSpec) -> RingSpec:
     """The model updates the spec; a value it leaves empty keeps the previous one (a dropped field
-    is far more likely an omission than the customer removing it)."""
+    is far more likely an omission than the customer removing it), except the fields of the old
+    subject when the subject changed."""
     merged = previous.model_dump()
+    if not same_subject(previous.subject, model_spec.subject):
+        for name in _SUBJECT_FIELDS:
+            merged[name] = None
     for name, value in model_spec.model_dump().items():
         if value is not None and value != []:
             merged[name] = value
@@ -373,6 +398,7 @@ def compose(
     has_message: bool = True,
     picture_count: int = 0,
     copy_requested: bool | None = None,
+    message: str | None = None,
 ) -> dict[str, Any]:
     """Model output -> response fields (without latencyMs / model). `previous` is the request spec
     with the answers already applied. A turn with only picked answers (`has_message` false) never
@@ -386,9 +412,14 @@ def compose(
     if spec.placement == "OPEN_ENDS" and spec.bandClosure != "OPEN":
         spec = spec.model_copy(update={"bandClosure": "OPEN"})
 
-    multi = output.multiMaterial and has_message
-    topics: list[RestrictedTopic] = (
-        list(dict.fromkeys(output.restrictedTopics)) if has_message else []
+    # Only from the message, and only topics it has a word for (topic_words): the model sometimes
+    # repeats one from the history.
+    reported = list(dict.fromkeys(output.restrictedTopics)) if has_message else []
+    topics: list[RestrictedTopic] = mentioned_topics(message, reported) if message else reported
+    multi = (
+        output.multiMaterial
+        and has_message
+        and (not message or bool(mentioned_topics(message, ["MATERIAL_COLOR"])))
     )
     if multi and "MATERIAL_COLOR" not in topics:
         topics.append("MATERIAL_COLOR")

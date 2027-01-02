@@ -122,6 +122,7 @@ class ClaudeRingDesigner:
             has_message=request.message is not None,
             picture_count=len(request.images),
             copy_requested=copy_wish(request.message, request.history, output.copyRequested),
+            message=request.message,
         )
 
     async def aclose(self) -> None:
