@@ -75,6 +75,7 @@ def model_output(**overrides: Any) -> dict[str, Any]:
         "meshyPrompt": None,
         "unusablePictures": [],
         "copyRequested": False,
+        "copyChanges": None,
         "flags": {"promptInjection": False},
         "language": "vi",
         **overrides,
@@ -874,3 +875,18 @@ def test_picture_alone_is_not_a_copy_wish_even_if_the_model_says_so(engine):
     out = model_output(copyRequested=True, spec={"subject": "x"}, missingFields=["placement"])
     r, _ = call(out, {"images": ONE_PNG}, engine)
     assert r.json()["data"]["copyRequested"] is False
+
+
+def test_copy_changes_only_with_a_copy_wish(engine):
+    out = model_output(
+        copyRequested=True,
+        copyChanges="  add a stylized dragon head\n on the top of the band.  ",
+        spec={"subject": "x"},
+        missingFields=["placement"],
+    )
+    body = {"message": "làm giống nhẫn này nhưng thêm đầu rồng", "images": ONE_PNG}
+    data = call(out, body, engine)[0].json()["data"]
+    assert data["copyRequested"] is True
+    assert data["copyChanges"] == "add a stylized dragon head on the top of the band"
+    body = {"message": "nhẫn có đầu rồng", "images": ONE_PNG}  # no copy phrase
+    assert call(out, body, engine)[0].json()["data"]["copyChanges"] is None
