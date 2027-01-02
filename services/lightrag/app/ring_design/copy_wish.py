@@ -13,10 +13,16 @@ import unicodedata
 
 from ..schemas import ChatTurn
 
-# Matched on plain lowercase text without diacritics, on word boundaries.
+# Matched on plain lowercase text without diacritics, on word boundaries. "giống" alone is not a
+# copy wish: it also means a breed or kind ("nhẫn cá giống koi"), so it counts only next to the
+# picture, the model, this ring or "hệt".
 _COPY_PHRASES = re.compile(
-    r"\b(giong|y chang|y het|nhu anh|nhu mau|nhu hinh|lam lai|copy|same as|like this|exactly|"
-    r"identical|replica)\b"
+    r"\b("
+    r"lam giong|giong (het|y|nhu|voi)|"
+    r"giong (cai |chiec |tam |)(anh|mau|hinh|nhan|nay|do|kia|tren)|"
+    r"y chang|y het|nhu (anh|mau|hinh|tren)|theo dung (anh|mau)|lam lai|"
+    r"copy|same as|like this|like the (picture|photo|image)|exactly|identical|replica"
+    r")\b"
 )
 
 
