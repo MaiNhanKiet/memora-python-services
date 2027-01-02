@@ -13,7 +13,7 @@ from ..core.language import detect_language
 from .compose import MissingDescription, apply_answers, compose
 from .copy_wish import copy_wish
 from .models import ModelOutput, RingDesignRequest, RingSpec
-from .prompts import SYSTEM_PROMPT, build_user_content
+from .prompts import SYSTEM_PROMPT, build_user_content, question_rounds_used
 from .wire import OUTPUT_SCHEMA
 
 logger = logging.getLogger("memora.lightrag.ring_design")
@@ -123,6 +123,10 @@ class ClaudeRingDesigner:
             picture_count=len(request.images),
             copy_requested=copy_wish(request.message, request.history, output.copyRequested),
             message=request.message,
+            reference_numbers=[
+                n for n, image in enumerate(request.images, start=1) if image.role == "REFERENCE"
+            ],
+            rounds_used=question_rounds_used(request),
         )
 
     async def aclose(self) -> None:
